@@ -273,6 +273,14 @@ to write one: its `BackupBeforeConcealment` option, its grid filters (`BackupNob
 (`MinMinutesSinceLastSave`) apply. Grid Backups 1.1.0 and later answer that before Concealment
 takes the grids' object builders, so a group that gets no backup costs next to nothing.
 
+## Concealed-grid callback
+
+Other plugins can check whether a grid is concealed through a game-thread callback in the current
+AppDomain. Outside Cluster nodes, Concealment publishes `Concealment.IsConcealed` as a
+`Func<long, bool>` when it loads and clears it when it unloads. It takes a grid's entity ID and
+returns true while that grid is concealed, otherwise false. Treat a missing callback as nothing
+concealed.
+
 ## Development
 
 Load the working copy through the loader's development folders: start Pulsar or
@@ -305,7 +313,7 @@ dotnet run --project tests/runtime/RuntimeTests.csproj -c Release
 
 They cover host/client authority, loading and paused worlds, host-to-client
 transitions, world cleanup, recovery after a failure, keeping other plugins'
-patches, command validation, and config persistence. They do not launch the game.
+patches, command validation, config persistence, and the concealed-grid callback. They do not launch the game.
 
 Targeted accounting checks (build the server plugin first):
 

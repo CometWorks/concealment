@@ -23,6 +23,7 @@ static class Program
     }
     private static MySession World(string path) => new MySession { Ready = true, CurrentPath = path };
     private static void OtherPrefix() { }
+    private static Func<long, bool> IsConcealed => AppDomain.CurrentDomain.GetData("Concealment.IsConcealed") as Func<long, bool>;
     public static void Main(string[] args)
     {
         if (args.Length == 1 && args[0] == "--cluster")
@@ -34,6 +35,7 @@ static class Program
             disabled.Update();
             Check(ConcealmentRuntime.ClusterMode && disabled.Manager == null && disabled.Tick == 0,
                 "configured Cluster mode creates no manager before loading or on update");
+            Check(IsConcealed == null, "configured Cluster mode publishes no concealed-grid callback");
             Check(ConcealmentCommands.Execute(disabled, "!conceal off", null).Contains("only") && settings.Enabled,
                 "configured mode commands do not mutate settings");
             Console.WriteLine($"PASS: {checks} configured mode lifecycle checks");
@@ -46,6 +48,7 @@ static class Program
         var config = new PluginConfig();
         using (var runtime = new ConcealmentRuntime(config, Log, owner))
         {
+            Check(IsConcealed == (Func<long, bool>)ConcealGroup.IsGridConcealed, "standalone runtime publishes the concealed-grid callback");
             runtime.Update();
             Check(runtime.Manager == null, "main menu must not start the engine");
             MySession.Static = new MySession { CurrentPath = "/world/a" };
@@ -145,6 +148,7 @@ static class Program
             MySession.Static.Ready = true;
         }
         Check(ConcealmentRuntime.Instance == null, "plugin disposal clears static runtime");
+        Check(IsConcealed == null, "plugin disposal clears the concealed-grid callback");
         using (var dedicated = new ConcealmentRuntime(config, Log, owner, "/legacy/server-data"))
         {
             dedicated.Update();
@@ -170,6 +174,7 @@ static class Program
         MySession.Unload();
         Check(held.Disposed && disposal.Manager == null && ConcealmentRuntime.Instance == null,
             "unload releases disposed plugin and static callback owner");
+        Check(IsConcealed == null, "unload clears the retained concealed-grid callback");
         MySession.Static = World("/world/after-disposal");
         MySession.Loading();
         Check(disposal.Manager == null && ConcealmentRuntime.Instance == null, "disposed callbacks cannot attach to the next world");

@@ -182,6 +182,10 @@ public sealed class ConcealGroup
     internal static bool PrefixGameLogic(VRage.Game.Components.MyGameLogicComponent __0) =>
         ConcealmentRuntime.ClusterMode || __0?.Entity is not MyEntity entity || (entity.Flags & ConcealedFlag) == 0;
 
+    // Published as the Concealment.IsConcealed callback, see README.md#concealed-grid-callback.
+    internal static bool IsGridConcealed(long gridId) =>
+        MyEntities.GetEntityById(gridId) is MyCubeGrid grid && (grid.Flags & ConcealedFlag) != 0;
+
     internal IEnumerable<long> Projectors => projectors;
     internal void RestoreProjectors(IEnumerable<long> ids)
     {

@@ -115,13 +115,15 @@ public sealed class ProbeCommands : CommandModule
 
         bool concealed = ConcealedGrids().Any(g => g.EntityId == gridId);
         bool flagged = (grid.Flags & (EntityFlags)4) != 0;
+        bool reported = AppDomain.CurrentDomain.GetData("CometWorks.Concealment.IsConcealed")
+            is Func<long, bool> isConcealed && isConcealed(gridId);
         Vector3D velocity = grid.Physics?.LinearVelocity ?? Vector3D.Zero;
         List<long> group = MyCubeGridGroups
             .Static.Physical.GetGroupNodes(grid)
             .Select(g => g.EntityId)
             .OrderBy(i => i)
             .ToList();
-        return $"Probe grid: concealed={(concealed ? 1 : 0)} flagged={(flagged ? 1 : 0)} "
+        return $"Probe grid: concealed={(concealed ? 1 : 0)} flagged={(flagged ? 1 : 0)} reported={(reported ? 1 : 0)} "
             + $"pos={V(grid.PositionComp.GetPosition())} vel={V(velocity)} "
             + $"blocks={grid.BlocksCount} static={(grid.IsStatic ? 1 : 0)} "
             + $"physics={(grid.Physics?.Enabled == true ? 1 : 0)} group={string.Join(",", group)} frame={Frame}";

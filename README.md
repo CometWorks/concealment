@@ -35,8 +35,8 @@ license and warranty notices. Source must match the version you run or distribut
 an upstream link alone does not provide the source of a modified fork.
 
 Source is available at https://github.com/CometWorks/concealment, with build
-instructions below. Binary builds include `LICENSE`, `NOTICE`, `LICENSING.md`
-and `EXCEPTION.md` alongside the plugin; local Magnetar deployment keeps them in `Local/Concealment.licenses`.
+instructions below. Binary builds include `LICENSE`, `NOTICE`, `LICENSING.md`,
+`EXCEPTION.md` and this README alongside the plugin; local Magnetar deployment keeps them in `Local/Concealment.licenses`.
 Separately licensed dependencies retain their own licenses and notices.
 
 ## Prerequisites
@@ -273,6 +273,22 @@ to write one: its `BackupBeforeConcealment` option, its grid filters (`BackupNob
 (`MinMinutesSinceLastSave`) apply. Grid Backups 1.1.0 and later answer that before Concealment
 takes the grids' object builders, so a group that gets no backup costs next to nothing.
 
+## Concealed-grid callback
+
+Other plugins can check whether a grid is concealed through a callback in the current AppDomain.
+Outside Cluster nodes, Concealment publishes `CometWorks.Concealment.IsConcealed` as a
+`Func<long, bool>` when it loads and clears it once it has unloaded and released its world. Treat a
+missing callback as nothing concealed. Call it on the game thread only.
+
+It takes a grid's entity ID and returns true while Concealment holds that grid's updates suspended:
+
+- for every grid of a concealed group;
+- on Magnetar, also for grids held suspended after a rejected or quarantined saved accounting claim.
+
+Otherwise it returns false. Blocks paused by dynamic concealment rules are not reported, and a
+client joined to a remote server always gets false. Concealed grids keep their physics, so a
+concealed ship can keep drifting.
+
 ## Development
 
 Load the working copy through the loader's development folders: start Pulsar or
@@ -305,7 +321,9 @@ dotnet run --project tests/runtime/RuntimeTests.csproj -c Release
 
 They cover host/client authority, loading and paused worlds, host-to-client
 transitions, world cleanup, recovery after a failure, keeping other plugins'
-patches, command validation, and config persistence. They do not launch the game.
+patches, command validation, config persistence, and publishing and clearing the
+concealed-grid callback.
+They do not launch the game.
 
 Targeted accounting checks (build the server plugin first):
 
@@ -345,7 +363,7 @@ What it covers:
 
 - Concealing by distance from players with `!conceal run` and the periodic scan, the
   reveal distance and interval, revealing as a player approaches, either player keeping a
-  grid revealed (`test_conceal.py`)
+  grid revealed, what the concealed-grid callback answers (`test_conceal.py`)
 - What stops while a grid is concealed and resumes once revealed: timers, programmable
   blocks, thrust; a concealed ship that keeps drifting; a block woken while its grid is
   concealed (`test_activity.py`)

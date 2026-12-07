@@ -277,8 +277,8 @@ takes the grids' object builders, so a group that gets no backup costs next to n
 
 Other plugins can check whether a grid is concealed through a callback in the current AppDomain.
 Outside Cluster nodes, Concealment publishes `CometWorks.Concealment.IsConcealed` as a
-`Func<long, bool>` when it loads and clears it when it unloads. Treat a missing callback as nothing
-concealed. Call it on the game thread only.
+`Func<long, bool>` when it loads and clears it once it has unloaded and released its world. Treat a
+missing callback as nothing concealed. Call it on the game thread only.
 
 It takes a grid's entity ID and returns true while Concealment holds that grid's updates suspended:
 
@@ -321,7 +321,8 @@ dotnet run --project tests/runtime/RuntimeTests.csproj -c Release
 
 They cover host/client authority, loading and paused worlds, host-to-client
 transitions, world cleanup, recovery after a failure, keeping other plugins'
-patches, command validation, config persistence, and the concealed-grid callback.
+patches, command validation, config persistence, and publishing and clearing the
+concealed-grid callback.
 They do not launch the game.
 
 Targeted accounting checks (build the server plugin first):
@@ -362,7 +363,7 @@ What it covers:
 
 - Concealing by distance from players with `!conceal run` and the periodic scan, the
   reveal distance and interval, revealing as a player approaches, either player keeping a
-  grid revealed (`test_conceal.py`)
+  grid revealed, what the concealed-grid callback answers (`test_conceal.py`)
 - What stops while a grid is concealed and resumes once revealed: timers, programmable
   blocks, thrust; a concealed ship that keeps drifting; a block woken while its grid is
   concealed (`test_activity.py`)

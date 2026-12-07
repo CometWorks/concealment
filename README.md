@@ -35,8 +35,8 @@ license and warranty notices. Source must match the version you run or distribut
 an upstream link alone does not provide the source of a modified fork.
 
 Source is available at https://github.com/CometWorks/concealment, with build
-instructions below. Binary builds include `LICENSE`, `NOTICE`, `LICENSING.md`
-and `EXCEPTION.md` alongside the plugin; local Magnetar deployment keeps them in `Local/Concealment.licenses`.
+instructions below. Binary builds include `LICENSE`, `NOTICE`, `LICENSING.md`,
+`EXCEPTION.md` and this README alongside the plugin; local Magnetar deployment keeps them in `Local/Concealment.licenses`.
 Separately licensed dependencies retain their own licenses and notices.
 
 ## Prerequisites
@@ -321,7 +321,8 @@ dotnet run --project tests/runtime/RuntimeTests.csproj -c Release
 
 They cover host/client authority, loading and paused worlds, host-to-client
 transitions, world cleanup, recovery after a failure, keeping other plugins'
-patches, command validation, config persistence, and the concealed-grid callback. They do not launch the game.
+patches, command validation, config persistence, and the concealed-grid callback.
+They do not launch the game.
 
 Targeted accounting checks (build the server plugin first):
 

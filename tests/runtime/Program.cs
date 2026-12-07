@@ -38,6 +38,10 @@ static class Program
             Check(IsConcealed == null, "configured Cluster mode publishes no concealed-grid callback");
             Check(ConcealmentCommands.Execute(disabled, "!conceal off", null).Contains("only") && settings.Enabled,
                 "configured mode commands do not mutate settings");
+            Func<long, bool> foreign = _ => true;
+            AppDomain.CurrentDomain.SetData("CometWorks.Concealment.IsConcealed", foreign);
+            disabled.Dispose();
+            Check(IsConcealed == foreign, "configured Cluster mode leaves another publisher's callback");
             Console.WriteLine($"PASS: {checks} configured mode lifecycle checks");
             return;
         }
@@ -153,7 +157,10 @@ static class Program
         {
             dedicated.Update();
             Check(dedicated.Manager != null && dedicated.DataDirectory == "/legacy/server-data", "Magnetar preserves its existing production bank location");
+            AppDomain.CurrentDomain.SetData("CometWorks.Concealment.IsConcealed", (Func<long, bool>)(_ => true));
         }
+        Check(IsConcealed != null, "disposal leaves another publisher's callback");
+        AppDomain.CurrentDomain.SetData("CometWorks.Concealment.IsConcealed", null);
         MySession.Unload();
         MySession.Static = World("/world/disposal");
         var disposal = new ConcealmentRuntime(config, Log, owner);

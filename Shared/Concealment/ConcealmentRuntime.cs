@@ -14,6 +14,7 @@ public sealed class ConcealmentRuntime : IDisposable
 {
     public static bool ClusterMode { get; } = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CLUSTER_GATEWAY_REGISTRY"));
     internal const string IsConcealedKey = "CometWorks.Concealment.IsConcealed";
+    private static readonly Func<long, bool> IsConcealedCallback = ConcealGroup.IsGridConcealed;
     // Scheduling can stop before the native world unloads. Its claims and update
     // guards still belong to this runtime until that world is detached.
     internal static bool StandaloneOwner => !ClusterMode && Instance is { Manager: not null } runtime
@@ -48,7 +49,7 @@ public sealed class ConcealmentRuntime : IDisposable
         {
             typeof(MySession).GetEvent("BeforeLoading").AddEventHandler(null, (Action)BeginSession);
             typeof(MySession).GetEvent("OnUnloading").AddEventHandler(null, (Action)EndSession);
-            AppDomain.CurrentDomain.SetData(IsConcealedKey, (Func<long, bool>)ConcealGroup.IsGridConcealed);
+            AppDomain.CurrentDomain.SetData(IsConcealedKey, IsConcealedCallback);
         }
     }
 
@@ -189,6 +190,7 @@ public sealed class ConcealmentRuntime : IDisposable
         typeof(MySession).GetEvent("OnUnloading").RemoveEventHandler(null, (Action)EndSession);
         if (!ReferenceEquals(Instance, this)) return;
         Instance = null;
-        AppDomain.CurrentDomain.SetData(IsConcealedKey, null);
+        if (ReferenceEquals(AppDomain.CurrentDomain.GetData(IsConcealedKey), IsConcealedCallback))
+            AppDomain.CurrentDomain.SetData(IsConcealedKey, null);
     }
 }

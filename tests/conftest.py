@@ -97,14 +97,14 @@ class Game:
         return set() if reply == "none" else {int(i) for i in reply.split()}
 
     def grid(self, g: grids.Grid | int) -> dict:
-        """The probe's view of a grid, with concealed, flagged and static as
-        bools, pos and vel as vectors and group as entity ids. Empty when the
-        server has no such grid."""
+        """The probe's view of a grid, with concealed, flagged, reported and
+        static as bools, pos and vel as vectors and group as entity ids. Empty
+        when the server has no such grid."""
         reply = self.a.probe("grid", g if isinstance(g, int) else g.entity_id)
         if reply == "Probe grid: none":
             return {}
         state = parse(reply)
-        for key in ("concealed", "flagged", "static", "physics"):
+        for key in ("concealed", "flagged", "reported", "static", "physics"):
             state[key] = state[key] == "1"
         for key in ("pos", "vel"):
             state[key] = vector(state[key])

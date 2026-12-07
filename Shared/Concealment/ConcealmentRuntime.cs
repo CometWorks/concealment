@@ -13,7 +13,7 @@ namespace Shared.Concealment;
 public sealed class ConcealmentRuntime : IDisposable
 {
     public static bool ClusterMode { get; } = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CLUSTER_GATEWAY_REGISTRY"));
-    internal const string IsConcealedKey = "CometWorks.Concealment.IsConcealed";
+    private const string IsConcealedKey = "CometWorks.Concealment.IsConcealed";
     private static readonly Func<long, bool> IsConcealedCallback = ConcealGroup.IsGridConcealed;
     // Scheduling can stop before the native world unloads. Its claims and update
     // guards still belong to this runtime until that world is detached.

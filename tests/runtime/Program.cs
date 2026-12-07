@@ -174,6 +174,7 @@ static class Program
             "explicit plugin disposal retains saved state while the same world is loaded");
         Check(ConcealmentRuntime.StandaloneOwner && !ConcealmentRuntime.StandaloneActive && !disposal.IsAuthoritative,
             "disposed plugin retains only world persistence/protection");
+        Check(IsConcealed != null, "retained world keeps the concealed-grid callback");
         try { _ = new ConcealmentRuntime(config, Log, "replacement"); throw new Exception("replaced a retained owner"); }
         catch (InvalidOperationException) { Check(ConcealmentRuntime.Instance == disposal, "same-world replacement cannot erase the retained owner"); }
         MySession.Loading();

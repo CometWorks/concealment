@@ -23,7 +23,7 @@ static class Program
     }
     private static MySession World(string path) => new MySession { Ready = true, CurrentPath = path };
     private static void OtherPrefix() { }
-    private static Func<long, bool> IsConcealed => AppDomain.CurrentDomain.GetData("Concealment.IsConcealed") as Func<long, bool>;
+    private static Func<long, bool> IsConcealed => AppDomain.CurrentDomain.GetData("CometWorks.Concealment.IsConcealed") as Func<long, bool>;
     public static void Main(string[] args)
     {
         if (args.Length == 1 && args[0] == "--cluster")

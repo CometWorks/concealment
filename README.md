@@ -275,11 +275,19 @@ takes the grids' object builders, so a group that gets no backup costs next to n
 
 ## Concealed-grid callback
 
-Other plugins can check whether a grid is concealed through a game-thread callback in the current
-AppDomain. Outside Cluster nodes, Concealment publishes `CometWorks.Concealment.IsConcealed` as a
-`Func<long, bool>` when it loads and clears it when it unloads. It takes a grid's entity ID and
-returns true while that grid is concealed, otherwise false. Treat a missing callback as nothing
-concealed.
+Other plugins can check whether a grid is concealed through a callback in the current AppDomain.
+Outside Cluster nodes, Concealment publishes `CometWorks.Concealment.IsConcealed` as a
+`Func<long, bool>` when it loads and clears it when it unloads. Treat a missing callback as nothing
+concealed. Call it on the game thread only.
+
+It takes a grid's entity ID and returns true while Concealment holds that grid's updates suspended:
+
+- for every grid of a concealed group;
+- on Magnetar, also for grids held suspended after a rejected or quarantined saved accounting claim.
+
+Otherwise it returns false. Blocks paused by dynamic concealment rules are not reported, and a
+client joined to a remote server always gets false. Concealed grids keep their physics, so a
+concealed ship can keep drifting.
 
 ## Development
 

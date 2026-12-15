@@ -183,16 +183,6 @@ internal static partial class AccountingEngine
 					port.Required = samples.Average(s => s[offset]); offset++;
 				}
 				foreach (var port in sources) { port.Maximum = samples.Average(s => s[offset]); port.Kind = varying ? "Observed" : "Constant"; offset++; }
-				if (!varying)
-				{
-					string constantKey = "observed|" + block.BlockDefinition.Id + "|" + ContentHash(new[] { block.BlockDefinition.Id.ToString() });
-					void Cache(string key, double rate)
-					{
-						if (rate > 0 && (!OfflineRateCache.TryGet(key, out var old) || Math.Abs(old.Rate - rate) > tolerance * rate)) OfflineRateCache.Measured(key, rate, rate);
-					}
-					foreach (var port in p.Sinks.Where(s => s.Block == block.EntityId)) Cache(constantKey + "|in|" + port.Resource, port.Required);
-					foreach (var port in sources) Cache(constantKey + "|out|" + port.Resource, port.Maximum);
-				}
 				// Observable inventories are retained as stocks. Arbitrary inventory creation/motion is unknown.
 				if (varying) p.Confidence = "Approximate";
 			}

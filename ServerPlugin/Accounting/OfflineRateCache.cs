@@ -56,6 +56,8 @@ internal static class OfflineRateCache
 		lock (Sync)
 			foreach (var entry in entries)
 			{
+				// The grid profile already stores port measurements. Older saves and peers also put them in the recipe cache.
+				if (entry.Key?.StartsWith("observed|", StringComparison.Ordinal) == true) continue;
 				if (string.IsNullOrEmpty(entry.Key) || entry.Key.Length > 4096 || !double.IsFinite(entry.Rate) || entry.Rate <= 0 || entry.Samples <= 0
 					|| entry.Epoch != Epochs.GetValueOrDefault(entry.Key)) continue;
 				if (!Entries.TryGetValue(entry.Key, out var old) || entry.Samples > old.Samples || entry.Scripted && !old.Scripted) Entries[entry.Key] = entry;

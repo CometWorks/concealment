@@ -94,4 +94,5 @@ foreach (int schema in new[] { 1, 2 })
     OfflineInterval.ValidateSettlement(legacy, false, default);
     Check(original == JsonSerializer.Serialize(legacy, OfflineProfile.Json), "legacy refusal retains evidence and standalone compatibility");
 }
+RateCacheChecks.Run(Check);
 Console.WriteLine($"PASS {checks} production-DLL explicit-domain/ordered-sun/cap/refusal checks");

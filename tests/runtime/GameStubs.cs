@@ -59,6 +59,10 @@ namespace Shared.Logging
 }
 namespace Shared.Concealment
 {
+    public static class ConcealGroup
+    {
+        internal static bool IsGridConcealed(long gridId) => false;
+    }
     public sealed class ConcealmentManager : IDisposable
     {
         public static int Created;

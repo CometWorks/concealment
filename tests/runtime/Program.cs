@@ -23,6 +23,8 @@ static class Program
     }
     private static MySession World(string path) => new MySession { Ready = true, CurrentPath = path };
     private static void OtherPrefix() { }
+    private const string IsConcealedKey = "CometWorks.Concealment.IsConcealed";
+    private static Func<long, bool> IsConcealed => AppDomain.CurrentDomain.GetData(IsConcealedKey) as Func<long, bool>;
     public static void Main(string[] args)
     {
         if (args.Length == 1 && args[0] == "--cluster")
@@ -34,8 +36,13 @@ static class Program
             disabled.Update();
             Check(ConcealmentRuntime.ClusterMode && disabled.Manager == null && disabled.Tick == 0,
                 "configured Cluster mode creates no manager before loading or on update");
+            Check(IsConcealed == null, "configured Cluster mode publishes no concealed-grid callback");
             Check(ConcealmentCommands.Execute(disabled, "!conceal off", null).Contains("only") && settings.Enabled,
                 "configured mode commands do not mutate settings");
+            Func<long, bool> foreign = _ => true;
+            AppDomain.CurrentDomain.SetData(IsConcealedKey, foreign);
+            disabled.Dispose();
+            Check(IsConcealed == foreign, "configured Cluster mode leaves another publisher's callback");
             Console.WriteLine($"PASS: {checks} configured mode lifecycle checks");
             return;
         }
@@ -46,6 +53,7 @@ static class Program
         var config = new PluginConfig();
         using (var runtime = new ConcealmentRuntime(config, Log, owner))
         {
+            Check(IsConcealed == (Func<long, bool>)ConcealGroup.IsGridConcealed, "standalone runtime publishes the concealed-grid callback");
             runtime.Update();
             Check(runtime.Manager == null, "main menu must not start the engine");
             MySession.Static = new MySession { CurrentPath = "/world/a" };
@@ -145,11 +153,16 @@ static class Program
             MySession.Static.Ready = true;
         }
         Check(ConcealmentRuntime.Instance == null, "plugin disposal clears static runtime");
+        Check(IsConcealed == null, "plugin disposal clears the concealed-grid callback");
+        Func<long, bool> publisher = _ => true;
         using (var dedicated = new ConcealmentRuntime(config, Log, owner, "/legacy/server-data"))
         {
             dedicated.Update();
             Check(dedicated.Manager != null && dedicated.DataDirectory == "/legacy/server-data", "Magnetar preserves its existing production bank location");
+            AppDomain.CurrentDomain.SetData(IsConcealedKey, publisher);
         }
+        Check(IsConcealed == publisher, "disposal leaves another publisher's callback");
+        AppDomain.CurrentDomain.SetData(IsConcealedKey, null);
         MySession.Unload();
         MySession.Static = World("/world/disposal");
         var disposal = new ConcealmentRuntime(config, Log, owner);
@@ -163,6 +176,7 @@ static class Program
             "explicit plugin disposal retains saved state while the same world is loaded");
         Check(ConcealmentRuntime.StandaloneOwner && !ConcealmentRuntime.StandaloneActive && !disposal.IsAuthoritative,
             "disposed plugin retains only world persistence/protection");
+        Check(IsConcealed != null, "retained world keeps the concealed-grid callback");
         try { _ = new ConcealmentRuntime(config, Log, "replacement"); throw new Exception("replaced a retained owner"); }
         catch (InvalidOperationException) { Check(ConcealmentRuntime.Instance == disposal, "same-world replacement cannot erase the retained owner"); }
         MySession.Loading();
@@ -170,6 +184,7 @@ static class Program
         MySession.Unload();
         Check(held.Disposed && disposal.Manager == null && ConcealmentRuntime.Instance == null,
             "unload releases disposed plugin and static callback owner");
+        Check(IsConcealed == null, "unload clears the retained concealed-grid callback");
         MySession.Static = World("/world/after-disposal");
         MySession.Loading();
         Check(disposal.Manager == null && ConcealmentRuntime.Instance == null, "disposed callbacks cannot attach to the next world");

@@ -45,6 +45,24 @@ MySession.Static = new() { Mods = mods };
 while (!Subject.ContentReady) Thread.Sleep(1);
 Check(Subject.ContentHash(["d0", "d1", "d2"]) == golden && TestDefinition.Reads == before + 3, "a new session drops the cache");
 
+// SE-2849: the number of a text id depends on what the process asked for before, so another process has another one.
+string Named(string displayName, params string[] askedBefore)
+{
+	VRage.Utils.MyStringId.Restart();
+	foreach (string text in askedBefore) VRage.Utils.MyStringId.GetOrCompute(text);
+	MyDefinitionManager.Static.Definitions["named"] = new NamedDefinition
+	{
+		BuildType = VRage.Utils.MyStringId.GetOrCompute("Refinery"),
+		DisplayNameEnum = VRage.Utils.MyStringId.GetOrCompute(displayName),
+	};
+	MySession.Static = new() { Mods = mods };
+	while (!Subject.ContentReady) Thread.Sleep(1);
+	return Subject.ContentHash(["named"]);
+}
+string first = Named("DisplayName_Block_Refinery");
+Check(Named("DisplayName_Block_Refinery", "asked", "earlier") == first, "another process gives the same definition the same hash");
+Check(Named("DisplayName_Block_Assembler") != first, "another text gives another hash");
+
 bool missing = false;
 try { Subject.ContentHash(["nope"]); } catch (InvalidDataException) { missing = true; }
 Check(missing, "a missing definition still throws");

@@ -27,6 +27,25 @@ class MyDefinitionManager
 	public Dictionary<string, object> Definitions = new();
 	public object GetDefinition(MyDefinitionId id) => Definitions.TryGetValue(id.Text, out var d) ? d : null;
 }
+namespace VRage.Utils
+{
+	// Like the game's: every process numbers the texts in the order it first asks for them.
+	struct MyStringId
+	{
+		private static readonly List<string> Texts = [""];
+		public int m_id;
+		public int Id => m_id;
+		public string String => Texts[m_id];
+		public static MyStringId GetOrCompute(string text)
+		{
+			if (!Texts.Contains(text)) Texts.Add(text);
+			return new() { m_id = Texts.IndexOf(text) };
+		}
+		/// <summary>Another process: the numbering starts anew.</summary>
+		public static void Restart() => Texts.RemoveRange(1, Texts.Count - 1);
+	}
+}
+class NamedDefinition { public VRage.Utils.MyStringId BuildType; public VRage.Utils.MyStringId? DisplayNameEnum; }
 namespace VRage.FileSystem { static class MyFileSystem { public static string ContentPath = "/game/Content/"; } }
 
 // A block definition with nested data, so a reflection walk costs about what a real one does.

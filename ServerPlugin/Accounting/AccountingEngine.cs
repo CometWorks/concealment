@@ -348,6 +348,8 @@ internal static partial class AccountingEngine
 				}
 				text.Append(str.Length).Append(':').Append(str); return;
 			}
+			// Numbered in the order a process first asks for them, so the number differs between processes (SE-2849).
+			if (item is VRage.Utils.MyStringId id) { text.Append(id.String).Append(';'); return; }
 			if (type.IsPrimitive || type.IsEnum || item is decimal || item is MyDefinitionId || item is MyFixedPoint)
 			{ text.Append(Convert.ToString(item, CultureInfo.InvariantCulture)).Append(';'); return; }
 			if (depth > 12 || item is Delegate || !type.IsValueType && !path.Add(item)) { text.Append("cycle;"); return; }

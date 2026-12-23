@@ -1,7 +1,7 @@
 using System.Diagnostics;
 
-// Golden hash of ids d0,d1,d2 from the uncached fingerprint (concealment 4dd2ecf); caching must not change stored hashes.
-const string Golden = "44BCDE439CF94E8BC65C35353F7B8B171B2AA8E083CEA01B8C5275EA4328A4FA";
+// Golden hash of ids d0,d1,d2 in the format mod files, settings, definitions (SE-2849).
+const string Golden = "E797840B64A4C6E8.248EB12204CFAE64.D4C8A5476612EDA79A0454CA2E22467DF99427C5F0C3DC19DD076782B33DC71F";
 int checks = 0;
 void Check(bool ok, string message) { checks++; if (!ok) throw new Exception("FAIL: " + message); }
 
@@ -37,6 +37,17 @@ string changed = Subject.ContentHash(["d0", "d1", "d2"]);
 Check(changed != golden, "a changed session setting changes the hash");
 MySession.Static.RefinerySpeedMultiplier = 1;
 Check(Subject.ContentHash(["d0", "d1", "d2"]) == golden, "the setting restored gives the old hash");
+
+// SE-2849: a save and a load of the world change the last digits of the sun direction.
+MySector.SunProperties.BaseSunDirectionNormalized.X += 0.0000003f;
+Check(Subject.ContentHash(["d0", "d1", "d2"]) == golden, "the last digits of the sun direction don't count");
+MySector.SunProperties.BaseSunDirectionNormalized.X -= 0.1f;
+string sun = Subject.ContentHash(["d0", "d1", "d2"]);
+Check(sun != golden, "another sun direction gives another hash");
+Check(Subject.Mismatch(golden, sun) == "content mismatch (mod list, sun or session settings)", "the mismatch names the settings: " + Subject.Mismatch(golden, sun));
+Check(Subject.Mismatch(golden, Subject.ContentHash(["d0"])).Contains("block definitions"), "the mismatch names the definitions");
+Check(Subject.Mismatch(new string('A', 64), golden).Contains("another version"), "a hash of the old format is told apart");
+MySector.SunProperties.BaseSunDirectionNormalized.X += 0.1f;
 
 // A new session (world reload) fingerprints the definitions again.
 int before = TestDefinition.Reads;

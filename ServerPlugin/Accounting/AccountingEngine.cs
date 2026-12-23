@@ -146,7 +146,7 @@ internal static partial class AccountingEngine
 				if (profile.Members.Any(id => !members[i].Contains(id) || !entities.ContainsKey(id)))
 					throw new InvalidDataException("incomplete logical group in recovery cover");
 				if (wake.ContentFailures[i] != null) ExceptionDispatchInfo.Throw(wake.ContentFailures[i]);
-				if (!wake.Content[i]) throw new InvalidDataException("content mismatch");
+				if (!wake.Content[i]) throw new InvalidDataException(Mismatch(profile.ContentHash, ContentHash(profile.Definitions)));
 				admitted.Add(i);
 			}
 			catch (Exception e) { Skipped(profile, e); }
@@ -270,23 +270,33 @@ internal static partial class AccountingEngine
 				string[] paths = MySession.Static.Mods.Select(m => m.GetPath()).ToArray();
 				m_modContent = paths.Length == 0 ? Task.FromResult(Convert.ToHexString(SHA256.HashData(Array.Empty<byte>()))) : Task.Run(() =>
 				{
-					using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-					foreach (string root in paths)
+					try { return HashMods(paths); }
+					catch (Exception e)
 					{
-						string[] files = File.Exists(root) ? new[] { root } : Directory.Exists(root) ? Directory.GetFiles(root, "*", SearchOption.AllDirectories).OrderBy(f => Path.GetRelativePath(root, f), StringComparer.Ordinal).ToArray()
-							: throw new FileNotFoundException("Mod content is unavailable", root);
-						foreach (string file in files)
-						{
-							hash.AppendData(Encoding.UTF8.GetBytes(File.Exists(root) ? Path.GetFileName(root) : Path.GetRelativePath(root, file).Replace('\\', '/')));
-							using var input = File.OpenRead(file);
-							hash.AppendData(SHA256.HashData(input));
-						}
+						MyLog.Default?.WriteLineAndConsole("[ClusterPlugin] offline compensation: the mod files can't be hashed, no group is credited: " + e.Message);
+						throw;
 					}
-					return Convert.ToHexString(hash.GetHashAndReset());
 				});
 			}
 			return m_modContent.IsCompleted;
 		}
+	}
+
+	private static string HashMods(string[] paths)
+	{
+		using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+		foreach (string root in paths)
+		{
+			string[] files = File.Exists(root) ? new[] { root } : Directory.Exists(root) ? Directory.GetFiles(root, "*", SearchOption.AllDirectories).OrderBy(f => Path.GetRelativePath(root, f), StringComparer.Ordinal).ToArray()
+				: throw new FileNotFoundException("Mod content is unavailable", root);
+			foreach (string file in files)
+			{
+				hash.AppendData(Encoding.UTF8.GetBytes(File.Exists(root) ? Path.GetFileName(root) : Path.GetRelativePath(root, file).Replace('\\', '/')));
+				using var input = File.OpenRead(file);
+				hash.AppendData(SHA256.HashData(input));
+			}
+		}
+		return Convert.ToHexString(hash.GetHashAndReset());
 	}
 
 	// Definitions and mods do not change while a session runs, but the reflection walk over them took
@@ -301,29 +311,41 @@ internal static partial class AccountingEngine
 		void Write(byte[] bytes) { stream.Write(BitConverter.GetBytes(bytes.Length)); stream.Write(bytes); }
 		void Append(string text) => Write(Encoding.UTF8.GetBytes(text ?? string.Empty));
 		if (!ContentReady) throw new InvalidOperationException("Mod content hash is still being prepared");
-		Append(m_modContent.GetAwaiter().GetResult());
+		string mods = m_modContent.GetAwaiter().GetResult();
 		Append(MyFinalBuildConstants.APP_VERSION_STRING.ToString());
-		Append(MySector.SunProperties.BaseSunDirectionNormalized.ToString());
-		Append(MySector.SunProperties.SunRotationAxis.ToString());
+		// The world save keeps the direction as two angles, so its last digits can change with every save and load
+		// (SE-2849). The rotation axis follows from the direction.
+		var sun = MySector.SunProperties.BaseSunDirectionNormalized;
+		foreach (float axis in new[] { sun.X, sun.Y, sun.Z }) Append((Math.Round(axis, 3) + 0.0).ToString("F3", CultureInfo.InvariantCulture));
 		Append(MySession.Static.Settings.EnableSunRotation.ToString());
 		var session = MySession.Static;
 		Append(string.Join("|", session.Mods.Select(m => m.PublishedFileId + ":" + m.PublishedServiceName + ":" + m.Name)));
 		Append(string.Join("|", session.RefinerySpeedMultiplier.ToString("R", CultureInfo.InvariantCulture),
 			session.AssemblerSpeedMultiplier.ToString("R", CultureInfo.InvariantCulture), session.AssemblerEfficiencyMultiplier.ToString("R", CultureInfo.InvariantCulture),
 			session.Settings.BlocksInventorySizeMultiplier.ToString("R", CultureInfo.InvariantCulture), session.CreativeMode, session.SimplifiedSimulation));
-		long header = stream.Length;
+		string settings = Convert.ToHexString(SHA256.HashData(stream.ToArray()));
 		string[] ids = definitions.OrderBy(x => x, StringComparer.Ordinal).ToArray();
 		foreach (string id in ids) Append(id);
 		string key = Convert.ToHexString(SHA256.HashData(stream.ToArray()));
 		if (m_contentHashes.TryGetValue(key, out string cached)) return cached;
-		stream.SetLength(header);
+		stream.SetLength(0);
 		foreach (string id in ids)
 		{
 			Append(id);
 			Write(m_fingerprints.GetOrAdd(id, i => Encoding.UTF8.GetBytes(DefinitionFingerprint(
 				MyDefinitionManager.Static.GetDefinition(MyDefinitionId.Parse(i)) ?? throw new InvalidDataException("Missing definition " + i)))));
 		}
-		return m_contentHashes[key] = Convert.ToHexString(SHA256.HashData(stream.ToArray()));
+		return m_contentHashes[key] = mods[..16] + "." + settings[..16] + "." + Convert.ToHexString(SHA256.HashData(stream.ToArray()));
+	}
+
+	/// <summary>Which parts of two content hashes differ, for the log.</summary>
+	internal static string Mismatch(string stored, string own)
+	{
+		string[] a = stored?.Split('.') ?? [], b = own.Split('.');
+		if (a.Length != b.Length) return "content mismatch (stored by another version)";
+		string[] names = ["mod files", "mod list, sun or session settings", "block definitions"];
+		var differ = names.Where((_, i) => a[i] != b[i]);
+		return "content mismatch (" + string.Join(", ", differ) + ")";
 	}
 
 	// Definition builders do not all serialize their runtime fields (notably fuel/blueprint data).

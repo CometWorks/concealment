@@ -19,7 +19,9 @@ class MySession
 	public bool CreativeMode, SimplifiedSimulation;
 }
 class MyFinalBuildConstants { public static string APP_VERSION_STRING = "1.206.032"; }
-class MySunProperties { public string BaseSunDirectionNormalized = "X:0 Y:0 Z:-1", SunRotationAxis = "X:0 Y:1 Z:0"; }
+struct Vector3 { public float X, Y, Z; }
+class MyLog { public static MyLog Default = new(); public void WriteLineAndConsole(string text) => Console.WriteLine(text); }
+class MySunProperties { public Vector3 BaseSunDirectionNormalized = new() { X = 0.4471f, Y = 0.0228f, Z = -0.8942f }; }
 class MySector { public static MySunProperties SunProperties = new(); }
 class MyDefinitionManager
 {

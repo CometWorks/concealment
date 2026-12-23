@@ -1,7 +1,7 @@
 using System.Diagnostics;
 
 // Golden hash of ids d0,d1,d2 in the format mod files, settings, definitions (SE-2849).
-const string Golden = "E797840B64A4C6E8.248EB12204CFAE64.D4C8A5476612EDA79A0454CA2E22467DF99427C5F0C3DC19DD076782B33DC71F";
+const string Golden = "E797840B64A4C6E8.248EB12204CFAE64.D38348BC2221DABA087BAB18BE6D5C6FD215ACBA5EB6E18F9A691B1BED809495.F3B3F3B3F3B3";
 int checks = 0;
 void Check(bool ok, string message) { checks++; if (!ok) throw new Exception("FAIL: " + message); }
 
@@ -44,9 +44,8 @@ Check(Subject.ContentHash(["d0", "d1", "d2"]) == golden, "the last digits of the
 MySector.SunProperties.BaseSunDirectionNormalized.X -= 0.1f;
 string sun = Subject.ContentHash(["d0", "d1", "d2"]);
 Check(sun != golden, "another sun direction gives another hash");
-Check(Subject.Mismatch(golden, sun) == "content mismatch (mod list, sun or session settings)", "the mismatch names the settings: " + Subject.Mismatch(golden, sun));
-Check(Subject.Mismatch(golden, Subject.ContentHash(["d0"])).Contains("block definitions"), "the mismatch names the definitions");
-Check(Subject.Mismatch(new string('A', 64), golden).Contains("another version"), "a hash of the old format is told apart");
+Check(Subject.Mismatch(golden, sun, ["d0", "d1", "d2"]) == "content mismatch (mod list, sun or session settings)", "the mismatch names the settings: " + Subject.Mismatch(golden, sun, ["d0", "d1", "d2"]));
+Check(Subject.Mismatch(new string('A', 64), golden, ["d0"]).Contains("another version"), "a hash of the old format is told apart");
 MySector.SunProperties.BaseSunDirectionNormalized.X += 0.1f;
 
 // A new session (world reload) fingerprints the definitions again.
@@ -72,7 +71,9 @@ string Named(string displayName, params string[] askedBefore)
 }
 string first = Named("DisplayName_Block_Refinery");
 Check(Named("DisplayName_Block_Refinery", "asked", "earlier") == first, "another process gives the same definition the same hash");
-Check(Named("DisplayName_Block_Assembler") != first, "another text gives another hash");
+string other = Named("DisplayName_Block_Assembler");
+Check(other != first, "another text gives another hash");
+Check(Subject.Mismatch(first, other, ["named"]) == "content mismatch (block definitions: 1 differ, named)", "the mismatch names the definition: " + Subject.Mismatch(first, other, ["named"]));
 
 bool missing = false;
 try { Subject.ContentHash(["nope"]); } catch (InvalidDataException) { missing = true; }

@@ -146,7 +146,7 @@ internal static partial class AccountingEngine
 				if (profile.Members.Any(id => !members[i].Contains(id) || !entities.ContainsKey(id)))
 					throw new InvalidDataException("incomplete logical group in recovery cover");
 				if (wake.ContentFailures[i] != null) ExceptionDispatchInfo.Throw(wake.ContentFailures[i]);
-				if (!wake.Content[i]) throw new InvalidDataException(Mismatch(profile.ContentHash, ContentHash(profile.Definitions)));
+				if (!wake.Content[i]) throw new InvalidDataException(Mismatch(profile.ContentHash, ContentHash(profile.Definitions), profile.Definitions));
 				admitted.Add(i);
 			}
 			catch (Exception e) { Skipped(profile, e); }
@@ -329,23 +329,29 @@ internal static partial class AccountingEngine
 		string key = Convert.ToHexString(SHA256.HashData(stream.ToArray()));
 		if (m_contentHashes.TryGetValue(key, out string cached)) return cached;
 		stream.SetLength(0);
+		// Four characters for each definition, only to name the differing ones in the log.
+		var codes = new StringBuilder();
 		foreach (string id in ids)
 		{
 			Append(id);
-			Write(m_fingerprints.GetOrAdd(id, i => Encoding.UTF8.GetBytes(DefinitionFingerprint(
+			byte[] fingerprint = m_fingerprints.GetOrAdd(id, i => SHA256.HashData(Encoding.UTF8.GetBytes(DefinitionFingerprint(
 				MyDefinitionManager.Static.GetDefinition(MyDefinitionId.Parse(i)) ?? throw new InvalidDataException("Missing definition " + i)))));
+			Write(fingerprint);
+			codes.Append(Convert.ToHexString(fingerprint, 0, 2));
 		}
-		return m_contentHashes[key] = mods[..16] + "." + settings[..16] + "." + Convert.ToHexString(SHA256.HashData(stream.ToArray()));
+		return m_contentHashes[key] = mods[..16] + "." + settings[..16] + "." + Convert.ToHexString(SHA256.HashData(stream.ToArray())) + "." + codes;
 	}
 
-	/// <summary>Which parts of two content hashes differ, for the log.</summary>
-	internal static string Mismatch(string stored, string own)
+	/// <summary>Which parts of two content hashes of the same definitions differ, for the log.</summary>
+	internal static string Mismatch(string stored, string own, IEnumerable<string> definitions)
 	{
 		string[] a = stored?.Split('.') ?? [], b = own.Split('.');
 		if (a.Length != b.Length) return "content mismatch (stored by another version)";
 		string[] names = ["mod files", "mod list, sun or session settings", "block definitions"];
-		var differ = names.Where((_, i) => a[i] != b[i]);
-		return "content mismatch (" + string.Join(", ", differ) + ")";
+		string parts = string.Join(", ", names.Where((_, i) => a[i] != b[i]));
+		string[] differ = a[3].Length != b[3].Length ? [] : definitions.OrderBy(x => x, StringComparer.Ordinal)
+			.Where((_, i) => string.CompareOrdinal(a[3], i * 4, b[3], i * 4, 4) != 0).ToArray();
+		return "content mismatch (" + parts + (differ.Length == 0 ? "" : ": " + differ.Length + " differ, " + string.Join(", ", differ.Take(5))) + ")";
 	}
 
 	// Definition builders do not all serialize their runtime fields (notably fuel/blueprint data).

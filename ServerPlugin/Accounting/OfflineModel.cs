@@ -258,7 +258,7 @@ internal static partial class OfflineModel
 					else if (missing > 0) { starved = true; break; }
 				}
 				// SE-3421: without an ingredient that nothing brings, the recipe stays infeasible for the whole step, whatever
-				// the others do. Rechecking it each production tick gave a large base 190,000 steps for 10 hours.
+				// the others do. Rechecking it each production tick only made more steps.
 				if (starved) continue;
 				if (recipe.Outputs.Any(m => changes.Any(c => c.Value < 0 && Enumerable.Contains(m.Inventories, c.Key.Inventory)))) improving = true;
 				if (improving) step = Math.Min(step, Math.Max(1, production.TickFrames));

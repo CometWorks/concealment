@@ -235,7 +235,7 @@ internal static partial class AccountingEngine
 			if (model.Confidence == "Exact") model.Confidence = "Approximate";
 		}
 		model.SunPath = path;
-		return (model, OfflineModel.Simulate(model, wake, maxFrames, maxEvents, maxSeconds));
+		return (model, OfflineModel.Simulate(model, wake, maxFrames, maxEvents, maxSeconds, maxSeconds / 5));
 	}
 
 	internal static object Status() => new { enabled = HostSettings.GetBool("offline.compensate"), results = Results.Values.ToArray(), profiling = ProfilingStatus(), cache = OfflineRateCache.Status() };

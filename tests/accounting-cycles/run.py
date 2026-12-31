@@ -7,14 +7,19 @@ repo = pathlib.Path(__file__).resolve().parents[2]
 out = pathlib.Path(sys.argv[1]).resolve()
 out.mkdir(parents=True, exist_ok=False)
 sources = repo / 'ServerPlugin/Accounting'
-for name in ['OfflineProfile.cs', 'SunWorkPath.cs', 'OfflineModel.cs', 'OfflineModel.Cycles.cs', 'OfflineModel.Index.cs']:
+for name in ['OfflineProfile.cs', 'SunWorkPath.cs', 'OfflineModel.cs', 'OfflineModel.Cycles.cs', 'OfflineModel.Steady.cs', 'OfflineModel.Index.cs']:
     text = (sources / name).read_text()
+    if name == 'OfflineModel.cs':
+        # Neither jumps over steady operation: tests/accounting-steady covers that.
+        jump = 'steady.Step(ref elapsed, step, choice, productionRate, sunEnd);'
+        assert text.count(jump) == 1
+        text = text.replace(jump, '')
     (out / name).write_text(text)
     # Both models share the per-run index types of OfflineModel.Index.cs.
-    if name in ('OfflineModel.cs', 'OfflineModel.Cycles.cs'):
+    if name in ('OfflineModel.cs', 'OfflineModel.Cycles.cs', 'OfflineModel.Steady.cs'):
         serial = text.replace('OfflineModel', 'SerialModel')
         if name == 'OfflineModel.cs':
-            needle = 'else elapsed += cycles.Advance(profile, result, elapsed, cycleBoundary);'
+            needle = 'else if (!steady.Unconfirmed) elapsed += cycles.Advance(profile, result, elapsed, cycleBoundary);'
             assert serial.count(needle) == 1
             serial = serial.replace(needle, '// Ordinary event evaluation: no cycle skipping.')
         (out / name.replace('OfflineModel', 'SerialModel')).write_text(serial)

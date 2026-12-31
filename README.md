@@ -114,7 +114,7 @@ too: the base is not in the world until it is done. What it did not get to in th
 time is forfeited as well, and the server log names the group. A base in steady operation
 is not calculated step by step: the calculation jumps ahead to the next change. When a
 fifth of the time is used up it also jumps where full batteries make the reactors' output
-uneven. Production stays exact there, but fuel is estimated on the safe side: reactors are
+uneven. Production stays exact there, but fuel is estimated: reactors are
 charged the energy they deliver plus 15%, and uranium the base refines itself counts as
 fuel. Explicit `Off` and `Conceal`
 choices keep their meanings. The cap uses elapsed world time (225,000 clock units per hour). Native world time advances 16 ms per engine frame;

@@ -21,6 +21,9 @@ internal static partial class OfflineModel
 		private Change change; // of the period before that jump
 		private readonly List<Change> means = []; // one per state of the base: the sun's output returns each day
 		private const int MostMeans = 200;
+		private double[] recent; // the State of the last period
+		private double settledFrom, charge; // from when on it may count, and the charge of its nearly full batteries
+		private bool counts;
 		private readonly double[] charged = p.Sources.Select(_ => double.NaN).ToArray(); // per reactor, the energy its fuel is paid for
 		private double period, periods, badFrom = double.PositiveInfinity, notBefore;
 		private OfflineRecipe[] choices;
@@ -71,16 +74,23 @@ internal static partial class OfflineModel
 			if (latest.Swings)
 			{
 				if (!latest.Even) return;
-				// Not by which batteries are full: one that dips and recharges is part of the steady state, and the mean needs both.
-				double[] power = [.. speed, .. light];
-				var mean = means.Find(m => m.SamePower(latest, power));
-				if (mean != null) mean.Include(latest);
-				else
+				double[] state = State(speed, light);
+				if (recent == null || !Near(recent, state)) { recent = state; settledFrom = elapsed + SettlingFrames; counts = false; }
+				double held = p.Storage.Where(s => s.Kind == "Battery" && !Charges(s)).Sum(s => s.Amount);
+				counts |= elapsed >= settledFrom && held <= charge + Close;
+				charge = held;
+				var mean = means.Find(m => m.SamePower(latest, state));
+				if (mean == null || mean.Periods * period < MeanFrames)
 				{
-					if (means.Count == MostMeans) means.RemoveAt(0);
-					means.Add(mean = latest.Total(power));
+					if (!counts) return;
+					if (mean != null) mean.Include(latest);
+					else
+					{
+						if (means.Count == MostMeans) means.RemoveAt(0);
+						means.Add(mean = latest.Total(state));
+					}
+					if (mean.Periods * period < MeanFrames) return;
 				}
-				if (mean.Periods * period < MeanFrames) return;
 				latest = latest.WithMean(mean, p);
 			}
 			if (elapsed < notBefore) return;
@@ -141,7 +151,15 @@ internal static partial class OfflineModel
 		private static bool Rests(OfflineStorage s, double amount) => Band(s) > 0 && s.Capacity - amount < Band(s);
 		private static double Band(OfflineStorage s) => s.Kind == "Battery" && s.Mode != 2 ? s.MaxInput / 2160 : 0;
 		internal const double SettleFrames = 3600; // while estimating, the reactors settle together
+		private const double SettlingFrames = 1200; // charging tapers off after a change, the longer the weaker the reactors: that would spoil the new mean
 		private const double MeanFrames = 3600, Margin = 0.03, ReactorMargin = 0.15;
+		private static bool Charges(OfflineStorage s) => s.Kind == "Battery" && s.Capacity - s.Amount > 4 * Band(s);
+		/// <summary>What the output of reactors and engines depends on: each state has its own mean. A battery counts as charging
+		/// only well below its full charge: a full one that dips and recharges is one state, and the mean needs both halves.</summary>
+		private double[] State(double[] speed, double[] light) => [.. speed, .. light,
+			.. p.Storage.Select(s => Charges(s) ? 1.0 : 0),
+			.. p.Upkeep.Select(z => z.Enabled && z.Exists && z.ActivationRemainingFrames <= Epsilon ? 1.0 : 0),
+			.. p.Production.Select(x => x.Enabled && x.Queue.Count > 0 ? 1.0 : 0)];
 		private static bool Swings(OfflineProfile p) => p.Storage.Any(s => Rests(s, s.Amount));
 		private static bool Settles(OfflineSource s) => s.FuelTickFrames > 0 && s.Fuel.Count > 0;
 
@@ -178,7 +196,7 @@ internal static partial class OfflineModel
 			private Dictionary<long, double>[] sums;
 			private Dictionary<(long, string), decimal> fuel;
 			private HashSet<string> fuels;
-			private double[] power; // the production rates and the solar output a mean belongs to
+			private double[] power; // the State a mean belongs to
 			private int[] ends;
 			internal bool Even; // no tank, engine or fuel stack got full or empty in it
 			internal bool Swings;

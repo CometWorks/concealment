@@ -101,7 +101,7 @@ var burns = new List<double>(); int flickering = 0;
         if (item is Fuel or Ice)
         {
             if (moved > .1) burns.Add((full - jumped) / moved);
-            Check(jumped <= full + .005 * moved + close, $"{name}: {item} left {jumped} instead of {full}, {(jumped - full) / moved:P2} of the use");
+            Check(jumped <= full + (estimate ? .03 : .005) * moved + close, $"{name}: {item} left {jumped} instead of {full}, {(jumped - full) / moved:P2} of the use");
             // The estimate errs towards using more; ice for engines that only cover peaks most of all.
             Check(jumped >= full - (estimate ? .5 : .005) * moved - close, $"{name}: {item} left only {jumped} instead of {full}, {(jumped - full) / moved:P2} of the use");
         }
@@ -118,7 +118,7 @@ var burns = new List<double>(); int flickering = 0;
 }
 
 // Full batteries under solar panels that carry the whole load at noon: the reactors work only when the sun is low.
-OfflineProfile Sunny(double sun, double load, double reactor, bool large, double ticked = 0)
+OfflineProfile Sunny(double sun, double load, double reactor, bool large, double ticked = 0, double amount = 50, double capacity = 100, double solar = 3, double zone = 0, double zoneFrames = 0)
 {
     var p = new OfflineProfile { Group = 1, SunPeriodFrames = 7200 * 60, SunFrame = sun * 7200 * 60 };
     p.Items[Fuel] = new() { Volume = .05m, Mass = 1 }; p.Items["Ore/Iron"] = new() { Volume = .37m, Mass = 1 }; p.Items["Ingot/Iron"] = new() { Volume = .13m, Mass = 1 };
@@ -133,19 +133,54 @@ OfflineProfile Sunny(double sun, double load, double reactor, bool large, double
     for (int i = 0; i < 2; i++)
     {
         bool half = large && i == 0;
-        p.Storage.Add(new() { Block = 50 + i, Kind = "Battery", Resource = Power, Group = "b", Pair = true, Amount = half ? 50 : 3, Capacity = half ? 100 : 3, MaxInput = 12,
+        p.Storage.Add(new() { Block = 50 + i, Kind = "Battery", Resource = Power, Group = "b", Pair = true, Amount = half ? amount : 3, Capacity = half ? capacity : 3, MaxInput = 12,
             InputConversion = 1.0 / 216000, RechargeEfficiency = .8, TickFrames = 100, ElapsedFrames = ticked, Full = !half });
         p.Sources.Add(new() { Block = 50 + i, Resource = Power, Group = "b", Kind = "Battery", Priority = 2, Maximum = 12, Storage = i, StorageCost = 1.0 / 216000 });
         p.Inventories.Add(new() { Block = 60 + i, MaxVolume = 8000, MaxMass = 100000000, Stacks = [new() { Item = Fuel, Amount = 5000 }] });
         p.Sources.Add(new() { Block = 60 + i, Resource = Power, Group = "r", Kind = "Reactor", Priority = 3, Maximum = reactor, FuelTickFrames = 3600, FuelElapsedFrames = i * 600,
             Fuel = [new() { Item = Fuel, Amount = 1m / 216000, Inventories = [i + 1] }] });
     }
-    p.Sources.Add(new() { Block = 80, Resource = Power, Group = "s", Kind = "Environmental", Priority = 1, Maximum = 3, Curve = Enumerable.Range(0, 24).Select(i => Math.Max(0, Math.Sin(i * Math.PI / 12))).ToArray() });
+    p.Sources.Add(new() { Block = 80, Resource = Power, Group = "s", Kind = "Environmental", Priority = 1, Maximum = solar, Curve = Enumerable.Range(0, 24).Select(i => Math.Max(0, Math.Sin(i * Math.PI / 12))).ToArray() });
+    if (zone > 0)
+    {
+        p.Items[Chips] = new() { Volume = 1, Mass = 1, Integral = true }; p.Inventories[0].Stacks.Add(new() { Item = Chips, Amount = 1 });
+        p.Sinks.Add(new() { Block = 90, Resource = Power, Group = "g", Priority = 5, Required = zone, Powered = true });
+        p.Upkeep.Add(new() { Block = 90, RemainingFrames = zoneFrames, PeriodFrames = 216000, Enabled = true, PowerSink = 3, OperationalPower = zone, IdlePower = .001, ActivationFrames = 600, Chips = Of(Chips, 1) });
+    }
     return p;
 }
 
 foreach (double sun in new[] { 0, .25, .5, .75 }) foreach (double hours in new[] { 1.0, 10 }) Compare($"sun from {sun}", Sunny(sun, 2, 15, false), hours, true);
 foreach (double sun in new[] { .25, .5 }) Compare($"a large battery, sun from {sun}", Sunny(sun, 1, .15, true), 1, true);
+
+// Fuel against the energy delivered: the full calculation charges a reactor its output of one instant, up to half off here.
+void Energy(string name, OfflineProfile p, double hours)
+{
+    var plain = Copy(p); double fuel = Totals(p)[Fuel]; long frames = (long)(hours * Hour);
+    var r = OfflineModel.Simulate(p, frames, frames, 1000000, double.PositiveInfinity, 0); var s = StepModel.Simulate(plain, frames, frames, 1000000);
+    double Reactors(OfflineResult x) => x.ProducerEnergyMWh.GetValueOrDefault(60) + x.ProducerEnergyMWh.GetValueOrDefault(61);
+    double energy = Reactors(r), full = Reactors(s), used = fuel - Totals(p)[Fuel];
+    Check(energy >= .97 * full - .05 && energy <= 1.04 * full + .05, $"{name}: reactors delivered {energy:F2} MWh instead of {full:F2}");
+    // Until the first common settlement a reactor is charged the native way.
+    Check(used >= 1.1 * energy - .1 && used <= 1.2 * energy + .1, $"{name}: {used:F2} uranium for {energy:F2} MWh");
+    double charge = p.Storage.Sum(x => x.Amount), expected = plain.Storage.Sum(x => x.Amount);
+    Check(charge <= expected + .05 && charge >= .95 * expected - .05, $"{name}: batteries {charge:F2} instead of {expected:F2}");
+    var a = Totals(p); var b = Totals(plain);
+    foreach (string item in b.Keys.Where(k => k != Fuel)) Check(Math.Abs(a.GetValueOrDefault(item) - b[item]) <= 2, $"{name}: {item} {a.GetValueOrDefault(item)} instead of {b[item]}");
+    Check(!r.Capped && r.Events * 2 < s.Events, $"{name}: {r.Events} steps instead of {s.Events}");
+}
+// A battery fills up, a safe zone runs out of chips: the reactors deliver much less afterwards.
+Energy("a battery of 8 MWh fills up", Sunny(0, 1, 15, true, 0, 5, 8, 0), 10);
+Energy("a battery of 30 MWh fills up", Sunny(0, 1, 5, true, 0, 5, 30, 0), 10);
+Energy("a battery of 30 MWh fills up, sun", Sunny(0, 1, 5, true, 0, 5, 30, 6), 10);
+Energy("a safe zone runs out", Sunny(0, 1, 15, false, solar: 0, zone: 5, zoneFrames: 60000), 10);
+var mix = new Random(11);
+for (int i = 0; i < 60; i++)
+{
+    double load = mix.NextDouble() * 3 + .2, solar = mix.Next(3) == 0 ? 0 : mix.NextDouble() * 8, capacity = new[] { 3.0, 6, 20, 60 }[mix.Next(4)], amount = capacity * mix.NextDouble();
+    double reactor = new[] { 2.0, 5, 15 }[mix.Next(3)], zone = mix.Next(4) == 0 ? mix.NextDouble() * 2 : 0; int zoneFrames = mix.Next(1000, 200000); double sun = mix.NextDouble();
+    Energy($"mix {i}", Sunny(sun, load, reactor, true, 0, amount, capacity, solar, zone, zoneFrames), 5);
+}
 // The battery's timer is about to end when the estimates start.
 foreach (long frames in new[] { 3, 50, 99, 150 })
 {

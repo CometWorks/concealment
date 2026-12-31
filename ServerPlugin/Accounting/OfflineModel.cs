@@ -162,7 +162,11 @@ internal static partial class OfflineModel
 			// Losing power removes the bubble and pauses its paid credit; recovery recreates it
 			// with vanilla's activation delay. Neither transition switches the functional block off.
 			if (UpdateZones(profile, required, input, result, steady.Assembled)) { cycles.Reset(); continue; }
-			if (elapsed + Epsilon >= duration) break;
+			if (elapsed + Epsilon >= duration)
+			{
+				if (!steady.Unconfirmed) break;
+				steady.Drop(ref elapsed); continue;
+			}
 			// Only a fast closed feedback cycle aliases the native storage sampler. Keep
 			// steady flow on the existing integral; finish any timer interval a cycle entered.
 			if (feedback?.Cycling == true)
@@ -227,7 +231,7 @@ internal static partial class OfflineModel
 			// interval. Every boundary itself still runs through ordinary settlement.
 			double cycleBoundary = elapsed + step;
 			foreach (var store in profile.Storage.Where(s => s.Sampling && s.Enabled))
-				step = Math.Min(step, steady.Estimates ? Together(store.TickFrames) : Math.Max(1, store.TickFrames - store.ElapsedFrames));
+				step = Math.Min(step, Math.Min(steady.Estimates ? Together(store.TickFrames) : double.PositiveInfinity, Math.Max(1, store.TickFrames - store.ElapsedFrames)));
 			for (int i = 0; i < choice.Length; i++)
 			{
 				var production = profile.Production[i];
@@ -380,7 +384,7 @@ internal static partial class OfflineModel
 				if (store.TickFrames > 0 && store.Enabled)
 				{
 					store.ElapsedFrames += step;
-					bool ticked = steady.Estimates ? step + Epsilon >= Together(store.TickFrames) : store.ElapsedFrames + Epsilon >= store.TickFrames;
+					bool ticked = store.ElapsedFrames + Epsilon >= store.TickFrames || steady.Estimates && step + Epsilon >= Together(store.TickFrames);
 					if (!store.Sampling)
 					{
 						if (ticked) store.ElapsedFrames = Mod(steady.Estimates ? elapsed + step : store.ElapsedFrames, store.TickFrames);
@@ -442,7 +446,7 @@ internal static partial class OfflineModel
 			elapsed += step;
 			if (step != Math.Truncate(step) || elapsed + Epsilon >= cycleBoundary) cycles.Reset();
 			else if (!steady.Unconfirmed) elapsed += cycles.Advance(profile, result, elapsed, cycleBoundary);
-			steady.Step(ref elapsed, step, choice, productionRate, sunEnd);
+			steady.Step(ref elapsed, step, choice, productionRate, maximum, sunEnd);
 		}
 		profile.SimulatedThrough = wakeFrame; // the cap is deliberately forfeited, never banked for a second wake
 		result.EnergyDelta = profile.Storage.Where(s => s.Kind is "Battery" or "Jump").Sum(s => s.Amount) - energy;

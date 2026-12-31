@@ -11,7 +11,7 @@ for name in ['OfflineProfile.cs', 'SunWorkPath.cs', 'OfflineModel.cs', 'OfflineM
     text = (sources / name).read_text()
     if name == 'OfflineModel.cs':
         # Neither jumps over steady operation: tests/accounting-steady covers that.
-        jump = 'steady.Step(ref elapsed, step, choice, productionRate, sunEnd);'
+        jump = 'steady.Step(ref elapsed, step, choice, productionRate, maximum, sunEnd);'
         assert text.count(jump) == 1
         text = text.replace(jump, '')
     (out / name).write_text(text)

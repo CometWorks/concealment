@@ -43,9 +43,13 @@ OfflineProfile Base(int refineries, int assemblers, int inventories, int batteri
     return p;
 }
 
-if (args is ["bench", var hours, var seconds])
+// bench HOURS SECONDS [full] [sun]: full batteries, solar panels that carry most of the load at noon.
+if (args is ["bench", var hours, var seconds, ..])
 {
     var p = Base(30, 39, 636, 200, 258, true);
+    if (args.Contains("full")) foreach (var s in p.Storage) { s.Amount = s.Capacity; s.Full = true; }
+    if (args.Contains("sun"))
+        p.Sources.Add(new() { Block = 80000, Resource = OfflineModel.Electricity, Group = "s", Kind = "Environmental", Priority = 0, Maximum = 20, Curve = Enumerable.Range(0, 72).Select(i => Math.Max(0, Math.Sin(i * Math.PI / 36))).ToArray() });
     long started = Stopwatch.GetTimestamp();
     var r = OfflineModel.Simulate(p, (long)(double.Parse(hours) * Hour), long.MaxValue / 4, int.MaxValue, double.Parse(seconds), double.Parse(seconds) / 5);
     double took = Stopwatch.GetElapsedTime(started).TotalSeconds;

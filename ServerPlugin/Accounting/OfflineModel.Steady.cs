@@ -19,12 +19,12 @@ internal static partial class OfflineModel
 		private const double LongestPeriod = 36000, Close = 1e-6;
 		private Snapshot start, before; // the running period's first state; the state a jump not yet confirmed left
 		private Change change; // of the period before that jump
-		private Change mean; // sum over meanPeriods periods
-		private double meanPeriods;
+		private readonly List<Change> means = []; // one per state of the base: the sun's output returns each day
+		private const int MostMeans = 200;
 		private readonly double[] charged = p.Sources.Select(_ => double.NaN).ToArray(); // per reactor, the energy its fuel is paid for
 		private double period, periods, badFrom = double.PositiveInfinity, notBefore;
 		private OfflineRecipe[] choices;
-		private double[] rates;
+		private double[] rates, suns; // suns: the solar output
 		private bool changed;
 		private readonly Dictionary<(int, string), decimal> assembled = new(), settled = new();
 
@@ -48,10 +48,11 @@ internal static partial class OfflineModel
 		internal double Left(double elapsed) => start == null ? double.PositiveInfinity : Math.Max(Close, start.Elapsed + period - elapsed);
 
 		/// <summary>After each step. <paramref name="sunEnd"/> is where the sun changes the solar output next.</summary>
-		internal void Step(ref double elapsed, double step, OfflineRecipe[] choice, double[] rate, double sunEnd)
+		internal void Step(ref double elapsed, double step, OfflineRecipe[] choice, double[] rate, double[] maximum, double sunEnd)
 		{
-			if (choices == null) { choices = choice; rates = rate; }
-			else if (!choices.AsSpan().SequenceEqual(choice) || !Near(rates, rate)) changed = true;
+			double[] sun = maximum.Where((_, i) => p.Sources[i].Curve is { Length: > 1 }).ToArray();
+			if (choices == null) { choices = choice; rates = rate; suns = sun; }
+			else if (!choices.AsSpan().SequenceEqual(choice) || !Near(rates, rate) || !Near(suns, sun)) changed = true;
 			if (changed && Unconfirmed) { Shorten(ref elapsed); return; }
 			if (start != null && elapsed - start.Elapsed < period - Close) return;
 			if (start == null && !Estimates && Swings(p)) return;
@@ -64,20 +65,28 @@ internal static partial class OfflineModel
 				before = null;
 			}
 			if (elapsed > badFrom) badFrom = double.PositiveInfinity;
-			var (kept, speed) = (choices, rates);
+			var (kept, speed, light) = (choices, rates, suns);
 			Begin(now);
 			if (latest == null) return;
 			if (latest.Swings)
 			{
-				if (!latest.Even) { mean = null; return; }
-				if (mean == null || !mean.SamePower(latest, speed)) (mean, meanPeriods) = (latest.Total(speed), 0); else mean.Include(latest);
-				if (++meanPeriods * period < MeanFrames) return;
-				latest = latest.WithMean(mean, meanPeriods, p);
+				if (!latest.Even) return;
+				// Not by which batteries are full: one that dips and recharges is part of the steady state, and the mean needs both.
+				double[] power = [.. speed, .. light];
+				var mean = means.Find(m => m.SamePower(latest, power));
+				if (mean != null) mean.Include(latest);
+				else
+				{
+					if (means.Count == MostMeans) means.RemoveAt(0);
+					means.Add(mean = latest.Total(power));
+				}
+				if (mean.Periods * period < MeanFrames) return;
+				latest = latest.WithMean(mean, p);
 			}
 			if (elapsed < notBefore) return;
 			double count = Math.Min(latest.Longest(p, now, kept, speed, period, duration), Math.Floor((sunEnd - elapsed) / period) - 1);
 			if (badFrom < double.PositiveInfinity) count = Math.Min(count, Math.Floor((badFrom - elapsed) / period / 2));
-			(before, change, choices, rates) = (now, latest, kept, speed);
+			(before, change, choices, rates, suns) = (now, latest, kept, speed, light);
 			Try(ref elapsed, Math.Floor(count));
 		}
 
@@ -103,15 +112,15 @@ internal static partial class OfflineModel
 
 		private void Try(ref double elapsed, double count)
 		{
-			var (kept, speed) = (change.Choices ?? choices, change.Rates ?? rates);
-			(change.Choices, change.Rates) = (kept, speed);
+			var (kept, speed, light) = (change.Choices ?? choices, change.Rates ?? rates, change.Suns ?? suns);
+			(change.Choices, change.Rates, change.Suns) = (kept, speed, light);
 			for (; count >= 2; count = Math.Floor(count / 2))
 			{
 				if (change.Apply(p, result, kept, speed, period, count))
 				{
 					for (int i = 0; i < charged.Length; i++) charged[i] += change.Paid(p.Sources[i], count);
 					periods = count; elapsed = before.Elapsed + count * period;
-					start = Take(elapsed); choices = kept; rates = speed; changed = false; assembled.Clear(); settled.Clear();
+					start = Take(elapsed); choices = kept; rates = speed; suns = light; changed = false; assembled.Clear(); settled.Clear();
 					return;
 				}
 				before.Restore(p, result, charged);
@@ -169,13 +178,14 @@ internal static partial class OfflineModel
 			private Dictionary<long, double>[] sums;
 			private Dictionary<(long, string), decimal> fuel;
 			private HashSet<string> fuels;
-			private double[] power; // the production rates a mean belongs to
+			private double[] power; // the production rates and the solar output a mean belongs to
 			private int[] ends;
 			internal bool Even; // no tank, engine or fuel stack got full or empty in it
 			internal bool Swings;
 			private (OfflineSource Source, double Energy)[] burnt; // reactors, in units of their fuel's rate
 			internal OfflineRecipe[] Choices;
-			internal double[] Rates;
+			internal double[] Rates, Suns;
+			internal int Periods = 1; // summed up in this
 
 			internal static Change Between(Snapshot a, Snapshot b, Dictionary<(int, string), decimal> assembled, Dictionary<(int, string), decimal> settled, OfflineProfile p)
 			{
@@ -214,16 +224,17 @@ internal static partial class OfflineModel
 				&& sums.Zip(other.sums).Where((_, i) => !Swings || i == Snapshot.Units).All(s => s.First.Keys.Union(s.Second.Keys)
 					.All(k => Near(CollectionExtensions.GetValueOrDefault(s.First, k), CollectionExtensions.GetValueOrDefault(s.Second, k), 1e-9)));
 
-			internal Change Total(double[] rates)
+			internal Change Total(double[] of)
 			{
 				var total = (Change)MemberwiseClone();
-				total.power = rates; total.stores = (double[])stores.Clone(); total.burnt = [.. burnt]; total.stocks = new(stocks); total.fuel = new(fuel);
+				total.power = of; total.stores = (double[])stores.Clone(); total.burnt = [.. burnt]; total.stocks = new(stocks); total.fuel = new(fuel);
 				total.sums = sums.Select(s => new Dictionary<long, double>(s)).ToArray();
 				return total;
 			}
-			internal bool SamePower(Change other, double[] rates) => Near(power, rates) && ends.AsSpan().SequenceEqual(other.ends);
+			internal bool SamePower(Change other, double[] of) => Near(power, of) && ends.AsSpan().SequenceEqual(other.ends);
 			internal void Include(Change other)
 			{
+				Periods++;
 				for (int i = 0; i < stores.Length; i++) stores[i] += other.stores[i];
 				for (int i = 0; i < burnt.Length; i++) burnt[i].Energy += other.burnt[i].Energy;
 				for (int i = 0; i < sums.Length; i++) foreach (var x in other.sums[i]) Accumulate(sums[i], x.Key, x.Value);
@@ -231,9 +242,9 @@ internal static partial class OfflineModel
 				foreach (var x in other.stocks) if (fuels.Contains(x.Key.Item)) Accumulate(stocks, x.Key, x.Value);
 			}
 			/// <summary>This period with the uneven rates from <paramref name="total"/>, on the safe side.</summary>
-			internal Change WithMean(Change total, double count, OfflineProfile p)
+			internal Change WithMean(Change total, OfflineProfile p)
 			{
-				var change = (Change)MemberwiseClone();
+				var change = (Change)MemberwiseClone(); double count = total.Periods;
 				double Safe(double v) => v / count * (v > 0 ? 1 - Margin : 1 + Margin);
 				change.stores = total.stores.Select((v, i) => i >= p.Storage.Count ? stores[i] : Rests(p.Storage[i], p.Storage[i].Amount) ? 0 : Safe(v)).ToArray();
 				change.burnt = total.burnt.Select(x => (x.Source, x.Energy / count)).ToArray();
@@ -295,7 +306,7 @@ internal static partial class OfflineModel
 					int k = Missing(p, recipe, units);
 					if (k < 0 || k == recipe.Inputs.Count) continue;
 					decimal gain = 0;
-					foreach (var x in all) if (x.Key.Item == recipe.Inputs[k].Item && recipe.Inputs[k].Inventories.Contains(x.Key.Inventory)) gain += x.Value;
+					foreach (var x in all) if (x.Key.Item == recipe.Inputs[k].Item && Enumerable.Contains(recipe.Inputs[k].Inventories, x.Key.Inventory)) gain += x.Value;
 					Until((double)(recipe.Inputs[k].Amount * units - Available(p, recipe.Inputs[k])), (double)gain);
 				}
 				return count;
@@ -336,8 +347,13 @@ internal static partial class OfflineModel
 					Accumulate(result.UpkeepConsumed, zone.Block, amount);
 				}
 				var linear = Snapshot.LinearOf(p);
-				for (int i = 0; i < linear.Length; i++) linear[i] += stores[i] * count;
-				if (linear.Any(v => v < -1 - Close)) return false;
+				for (int i = 0; i < linear.Length; i++)
+				{
+					double least = i < p.Storage.Count ? 0 : -1; // a reactor's Tier2 timer is -1 once it has run out
+					linear[i] += stores[i] * count;
+					if (linear[i] < least - Close) return false;
+					linear[i] = Math.Max(least, linear[i]);
+				}
 				Snapshot.SetLinear(p, linear);
 				var totals = Snapshot.SumsOf(result);
 				for (int i = 0; i < sums.Length; i++) foreach (var x in sums[i]) Accumulate(totals[i], x.Key, x.Value * count);

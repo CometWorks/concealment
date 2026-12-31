@@ -20,7 +20,7 @@ for name in ("OfflineProfile.cs", "SunWorkPath.cs", "OfflineModel.Index.cs") + n
 for name in names:
     text = (out / name).read_text().replace("OfflineModel", "StepModel")
     if name == "OfflineModel.cs":
-        step = "			steady.Step(ref elapsed, step, choice, productionRate, sunEnd);\n"
+        step = "			steady.Step(ref elapsed, step, choice, productionRate, maximum, sunEnd);\n"
         assert text.replace("\r\n", "\n").count(step) == 1
         text = text.replace("\r\n", "\n").replace(step, "")
     (out / name.replace("Offline", "Step")).write_text(text)

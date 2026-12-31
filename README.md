@@ -115,7 +115,8 @@ time is forfeited as well, and the server log names the group. A base in steady 
 is not calculated step by step: the calculation jumps ahead to the next change. When a
 fifth of the time is used up it also jumps where full batteries make the reactors' output
 uneven. Production stays exact there, but fuel is estimated on the safe side: reactors are
-charged the energy they deliver plus 15%. Explicit `Off` and `Conceal`
+charged the energy they deliver plus 15%, and uranium the base refines itself counts as
+fuel. Explicit `Off` and `Conceal`
 choices keep their meanings. The cap uses elapsed world time (225,000 clock units per hour). Native world time advances 16 ms per engine frame;
 resource phases retain native 60 Hz units, and server downtime earns nothing.
 

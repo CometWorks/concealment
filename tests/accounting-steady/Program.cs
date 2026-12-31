@@ -102,17 +102,57 @@ var burns = new List<double>(); int flickering = 0;
         {
             if (moved > .1) burns.Add((full - jumped) / moved);
             Check(jumped <= full + .005 * moved + close, $"{name}: {item} left {jumped} instead of {full}, {(jumped - full) / moved:P2} of the use");
-// The estimate errs towards using more; ice for engines that only cover peaks most of all.
+            // The estimate errs towards using more; ice for engines that only cover peaks most of all.
             Check(jumped >= full - (estimate ? .5 : .005) * moved - close, $"{name}: {item} left only {jumped} instead of {full}, {(jumped - full) / moved:P2} of the use");
         }
         else
             Check(Math.Abs(jumped - full) <= loose * moved + close, $"{name}: {item} {jumped} instead of {full}, {(jumped - full) / moved:P2} of the change");
     }
     Check(charge <= expected + .01 * p.Storage.Count, $"{name}: batteries {charge} instead of {expected}");
+    // Reactors, solar panels and batteries together deliver the same energy.
+    double energy = r.ProducerEnergyMWh.Values.Sum(), all = s.ProducerEnergyMWh.Values.Sum();
+    Check(Math.Abs(energy - all) <= Math.Max(loose, .02) * all + .01, $"{name}: {energy} MWh delivered instead of {all}");
     Check(!r.Capped && r.Frames == s.Frames, name + ": calculated to the end");
     if (estimate) Console.WriteLine($"{name}, {hours} h: {r.Events} steps, {took:F2} s; {s.Events} steps, {slow:F2} s without jumps");
     return (r.Events, s.Events);
 }
+
+// Full batteries under solar panels that carry the whole load at noon: the reactors work only when the sun is low.
+OfflineProfile Sunny(double sun, double load, double reactor, bool large, double ticked = 0)
+{
+    var p = new OfflineProfile { Group = 1, SunPeriodFrames = 7200 * 60, SunFrame = sun * 7200 * 60 };
+    p.Items[Fuel] = new() { Volume = .05m, Mass = 1 }; p.Items["Ore/Iron"] = new() { Volume = .37m, Mass = 1 }; p.Items["Ingot/Iron"] = new() { Volume = .13m, Mass = 1 };
+    p.Items["Plate"] = new() { Volume = .01m, Mass = 1, Integral = true };
+    p.Inventories.Add(new() { Block = 1, MaxVolume = 4000000, MaxMass = 1000000000, Stacks = [new() { Item = "Ore/Iron", Amount = 3000000 }] });
+    OfflineMaterial Of(string item, decimal amount) => new() { Item = item, Amount = amount, Inventories = [0] };
+    foreach (double required in new[] { load, .001, .001 }) p.Sinks.Add(new() { Block = 2 + p.Sinks.Count, Resource = Power, Group = "g", Priority = 5, Required = required, Powered = true });
+    p.Production.Add(new() { Block = 3, Refinery = true, Enabled = true, TickFrames = 10, IdlePower = .001, OperationalPower = .56, PowerSink = 1,
+        Recipes = [new() { Id = "Iron", UnitsPerFrame = .02, Inputs = [Of("Ore/Iron", 1)], Outputs = [Of("Ingot/Iron", .7m)] }] });
+    p.Production.Add(new() { Block = 4, Enabled = true, Repeat = true, TickFrames = 10, IdlePower = .001, OperationalPower = .1, PowerSink = 2,
+        Recipes = [new() { Id = "Plate", UnitsPerFrame = .05, Inputs = [Of("Ore/Iron", .1m)], Outputs = [Of("Plate", 1)] }], Queue = [new() { Recipe = "Plate", Amount = 1 }] });
+    for (int i = 0; i < 2; i++)
+    {
+        bool half = large && i == 0;
+        p.Storage.Add(new() { Block = 50 + i, Kind = "Battery", Resource = Power, Group = "b", Pair = true, Amount = half ? 50 : 3, Capacity = half ? 100 : 3, MaxInput = 12,
+            InputConversion = 1.0 / 216000, RechargeEfficiency = .8, TickFrames = 100, ElapsedFrames = ticked, Full = !half });
+        p.Sources.Add(new() { Block = 50 + i, Resource = Power, Group = "b", Kind = "Battery", Priority = 2, Maximum = 12, Storage = i, StorageCost = 1.0 / 216000 });
+        p.Inventories.Add(new() { Block = 60 + i, MaxVolume = 8000, MaxMass = 100000000, Stacks = [new() { Item = Fuel, Amount = 5000 }] });
+        p.Sources.Add(new() { Block = 60 + i, Resource = Power, Group = "r", Kind = "Reactor", Priority = 3, Maximum = reactor, FuelTickFrames = 3600, FuelElapsedFrames = i * 600,
+            Fuel = [new() { Item = Fuel, Amount = 1m / 216000, Inventories = [i + 1] }] });
+    }
+    p.Sources.Add(new() { Block = 80, Resource = Power, Group = "s", Kind = "Environmental", Priority = 1, Maximum = 3, Curve = Enumerable.Range(0, 24).Select(i => Math.Max(0, Math.Sin(i * Math.PI / 12))).ToArray() });
+    return p;
+}
+
+foreach (double sun in new[] { 0, .25, .5, .75 }) foreach (double hours in new[] { 1.0, 10 }) Compare($"sun from {sun}", Sunny(sun, 2, 15, false), hours, true);
+foreach (double sun in new[] { .25, .5 }) Compare($"a large battery, sun from {sun}", Sunny(sun, 1, .15, true), 1, true);
+// The battery's timer is about to end when the estimates start.
+foreach (long frames in new[] { 3, 50, 99, 150 })
+{
+    try { Check(!OfflineModel.Simulate(Sunny(.5, 2, 15, false, 96), frames, frames, 1000, double.PositiveInfinity, 0).Capped, $"{frames} frames: calculated to the end"); }
+    catch (InvalidDataException e) { Check(false, $"{frames} frames: {e.Message}"); }
+}
+burns.Clear();
 
 int bases = args.Length > 0 ? int.Parse(args[0]) : 40; double away = args.Length > 1 ? double.Parse(args[1]) : 10;
 double steps = 0, all = 0;

@@ -33,6 +33,9 @@ namespace Concealment.Accounting
             internal Exception[] Failures;
             internal double[] Seconds;
             internal int MaxEvents = 500000;
+            internal static double Limit = 5;
+            internal double MaxSeconds = Limit;
+            internal long Frame => Authority.Frame;
 
             internal static Wake Run(OfflineProfile[] profiles, Func<OfflineProfile, Exception> transient)
             {
@@ -44,7 +47,7 @@ namespace Concealment.Accounting
                     {
                         if (transient(profiles[i]) is { } error) throw error;
                         var model = JsonSerializer.Deserialize<OfflineProfile>(JsonSerializer.Serialize(profiles[i], OfflineProfile.Json), OfflineProfile.Json)!;
-                        wake.Models[i] = (model, OfflineModel.Simulate(model, wake.Authority.Frame, 72 * 225000, wake.MaxEvents));
+                        wake.Models[i] = (model, OfflineModel.Simulate(model, wake.Authority.Frame, 72 * 225000, wake.MaxEvents, wake.MaxSeconds));
                     }
                     catch (Exception e) { wake.Failures[i] = e; }
                 }

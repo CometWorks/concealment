@@ -1,5 +1,6 @@
 // Copyright (c) 2026 CometWorks. Extracted from Cluster (MIT origin).
 // See ServerPlugin/Accounting/LICENSE and NOTICE for the retained permission notice.
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -15,7 +16,11 @@ internal sealed class ModelIndex
 	private readonly long[] changed;
 	private readonly Dictionary<(OfflineRecipe, decimal), (long At, bool Value)> feasible = new();
 	private readonly Dictionary<OfflineRecipe, int[]> touches = new(ReferenceEqualityComparer.Instance);
-	private readonly Dictionary<OfflineMaterial, (long At, decimal Value)> available = new(ReferenceEqualityComparer.Instance);
+	// SE-3421: blocks on one conveyor network name the same item in the same inventories, so they share its sum. It is
+	// kept until that item changes, not until anything in one of up to hundreds of cargos does.
+	private readonly Dictionary<OfflineMaterial, StockSum> available = new(ReferenceEqualityComparer.Instance);
+	private readonly Dictionary<string, List<StockSum>> sums = new();
+	private readonly Dictionary<string, long> itemChanged = new(), itemStacked = new();
 	internal readonly int[][] SourcesOf;
 	internal readonly (int Sink, int[] Sources)[] FeedbackPorts;
 	internal readonly ResourcePlan[] Resources;
@@ -42,11 +47,17 @@ internal sealed class ModelIndex
 		p.Sinks.Select(s => s.Resource).Concat(p.Sources.Select(s => s.Resource)).Concat(p.Storage.Select(s => s.Resource)).Distinct()
 			.Select(resource => new ResourcePlan(p, resource)).ToArray();
 
-	internal void Changed(int inventory) => changed[inventory] = ++version;
+	internal void Changed(int inventory, string item, bool newStack)
+	{
+		changed[inventory] = itemChanged[item] = ++version;
+		if (newStack) itemStacked[item] = version;
+	}
 
 	// A recipe check reads only the stock and free room of the inventories its legs name.
 	internal bool CanMake(OfflineProfile p, OfflineRecipe recipe, decimal units)
 	{
+		// SE-3421: most recipes of a large base wait for ingredients. The transaction fails on the same sum.
+		foreach (var input in recipe.Inputs) if (Available(p, input) < input.Amount * units) return false;
 		if (!touches.TryGetValue(recipe, out var used))
 			touches[recipe] = used = recipe.Inputs.Concat(recipe.Outputs).SelectMany(m => m.Inventories).Distinct().ToArray();
 		if (feasible.TryGetValue((recipe, units), out var memo) && Fresh(used, memo.At)) return memo.Value;
@@ -57,10 +68,43 @@ internal sealed class ModelIndex
 
 	internal decimal Available(OfflineProfile p, OfflineMaterial material)
 	{
-		if (available.TryGetValue(material, out var memo) && Fresh(material.Inventories, memo.At)) return memo.Value;
-		decimal value = material.Inventories.Sum(i => OfflineModel.Amount(p.Inventories[i], material.Item));
-		available[material] = (version, value);
-		return value;
+		var sum = Stock(p, material);
+		if (sum.At < 0 || itemChanged.TryGetValue(material.Item, out long at) && at > sum.At)
+		{
+			decimal value = 0;
+			foreach (int i in sum.Holders) value += OfflineModel.Amount(p.Inventories[i], material.Item);
+			sum.Value = value;
+			sum.At = version;
+		}
+		return sum.Value;
+	}
+
+	/// <summary>The material's inventories that have a stack of it, in their order. The others hold none.</summary>
+	internal int[] Holders(OfflineProfile p, OfflineMaterial material) => Stock(p, material).Holders;
+
+	private StockSum Stock(OfflineProfile p, OfflineMaterial material)
+	{
+		if (!available.TryGetValue(material, out var sum))
+		{
+			if (!sums.TryGetValue(material.Item, out var known)) sums[material.Item] = known = [];
+			sum = known.Find(s => s.Inventories.AsSpan().SequenceEqual(material.Inventories));
+			if (sum == null) known.Add(sum = new() { Inventories = material.Inventories });
+			available[material] = sum;
+		}
+		// Add never takes an empty stack away, so only a new one changes the holders.
+		if (sum.Holders == null || itemStacked.TryGetValue(material.Item, out long at) && at > sum.HoldersAt)
+		{
+			sum.Holders = material.Inventories.Where(i => p.Inventories[i].Stacks.Any(s => s.Item == material.Item)).ToArray();
+			sum.HoldersAt = version;
+		}
+		return sum;
+	}
+
+	private sealed class StockSum
+	{
+		internal int[] Inventories, Holders;
+		internal long At = -1, HoldersAt;
+		internal decimal Value;
 	}
 
 	private bool Fresh(int[] inventories, long at)
@@ -81,11 +125,11 @@ internal sealed class InventoryMemo(ModelIndex index, int inventory)
 	internal decimal? Volume, Mass;
 	internal readonly Dictionary<string, decimal> Amounts = new();
 
-	internal void Changed()
+	internal void Changed(string item, bool newStack)
 	{
 		Volume = Mass = null;
-		Amounts.Clear();
-		index.Changed(inventory);
+		Amounts.Remove(item);
+		index.Changed(inventory, item, newStack);
 	}
 }
 

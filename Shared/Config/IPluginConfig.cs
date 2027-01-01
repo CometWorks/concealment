@@ -14,6 +14,7 @@ public interface IPluginConfig : INotifyPropertyChanged
     int RevealInterval { get; set; }
     ProductionConcealmentMode ProductionConcealment { get; set; }
     int OfflineCompensationMaxHours { get; set; }
+    double OfflineCompensationMaxSeconds { get; set; }
     double ProductionBoostLevel { get; set; }
     double MaxBoostHours { get; set; }
     bool ConcealPirates { get; set; }

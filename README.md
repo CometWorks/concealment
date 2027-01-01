@@ -108,7 +108,10 @@ Standalone Magnetar Concealment enables whole-group accounting by default with `
 It profiles eligible groups while live, suspends their native updates, and settles
 production, power, fuel, gas, storage and zone upkeep before revealing them. The
 elapsed compensation cap defaults to 72 hours (`OfflineCompensationMaxHours`);
-excess is forfeited through the actual reveal time. Explicit `Off` and `Conceal`
+excess is forfeited through the actual reveal time. The calculation itself may take
+`OfflineCompensationMaxSeconds` (5 by default) when a base returns, in Cluster mode
+too: the base is not in the world until it is done. What it did not get to in that
+time is forfeited as well, and the server log names the group. Explicit `Off` and `Conceal`
 choices keep their meanings. The cap uses elapsed world time (225,000 clock units per hour). Native world time advances 16 ms per engine frame;
 resource phases retain native 60 Hz units, and server downtime earns nothing.
 
@@ -150,7 +153,8 @@ of connection/provider health or saved settings. Mode changes require a restart.
 Cluster explicitly invokes accounting contract 3, owns scheduling, authority clocks,
 partition Finals and application, and loads this same plugin implementation.
 A Cluster wake runs its models on a worker thread (`BeginApply`, `WakeReady`, `ApplyWake`):
-a long-offline base can need minutes of model time. Only the clock read, validation,
+a long-offline base would stay out of the world for its whole model time, so
+`OfflineCompensationMaxSeconds` limits it, shared by the groups of the wake. Only the clock read, validation,
 admission and the builder commit run on the game thread.
 No Cluster dependency or scheduler is required for standalone use.
 
@@ -316,6 +320,7 @@ python3 tests/accounting-mechanical/run.py /absolute/path/to/new/mechanical-outp
 python3 tests/accounting-physics/run.py /absolute/path/to/new/physics-output
 python3 tests/accounting-prediction/run.py /absolute/path/to/new/prediction-output
 python3 tests/accounting-cycles/run.py /absolute/path/to/new/cycle-output
+python3 tests/accounting-large/run.py /absolute/path/to/new/large-output
 python3 tests/accounting-shadow/run.py /absolute/path/to/new/shadow-output
 python3 tests/accounting-content/run.py /absolute/path/to/new/content-output
 ```
@@ -332,6 +337,10 @@ Approximate fallback when the saved solar rotation period differs from the curre
 The cycle check compares exact model sources with cycle skipping disabled, including
 staggered battery phases and fuel, tier, solar and zone boundaries. It is a synthetic
 model check; the retained native Auto oracle remains in `tests/accounting-auto`.
+The large base check runs made-up bases: 400 small ones with and without the rechecks
+of recipes that cannot become feasible, and one with 69 production blocks and 636
+inventories against the time limit. `bench HOURS SECONDS` after the directory prints
+the steps, their cost and the time credited.
 The content check runs the exact content hash methods on stub definitions. It fails when a
 repeated sweep fingerprints definitions by reflection again, or when the stored hash format changes.
 

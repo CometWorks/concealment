@@ -184,6 +184,19 @@ public class PluginConfig : IPluginConfig
     } = 72;
 
 #if MAGNETAR
+    [DoubleOption(0.1, 600.0,
+        "Longest time in seconds that the calculation of an offline absence may take when a base or ship returns. The base is not in the world until it is done. Absence it did not get to is forfeited, never banked. Applies in Cluster mode too.",
+        Parent = "rules")]
+#endif
+    public double OfflineCompensationMaxSeconds
+    {
+        get;
+        set => SetField(ref field, value);
+    } = DefaultOfflineCompensationMaxSeconds;
+
+    public const double DefaultOfflineCompensationMaxSeconds = 5;
+
+#if MAGNETAR
     [DoubleOption(
         1.0,
         1000.0,

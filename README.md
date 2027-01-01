@@ -115,8 +115,8 @@ time is forfeited as well, and the server log names the group. A base in steady 
 is not calculated step by step: the calculation jumps ahead to the next change. When a
 fifth of the time is used up it also jumps where full batteries make the reactors' output
 uneven. Production stays exact there, but fuel is estimated: reactors are
-charged the energy they deliver plus 15%, and uranium the base refines itself counts as
-fuel. Recording a base before
+charged the energy they deliver plus 15%, stored fuel, ice and gas get a margin of 3%,
+and uranium the base refines itself counts as fuel. Recording a base before
 it goes offline runs on the game thread, so the server stands still meanwhile. It may
 take `OfflineRecordingMaxSeconds` (5 by default), in Cluster mode too, shared by all that
 go offline in the same frame, with at least 0.1 s for each. A Cluster unloads a base
@@ -331,6 +331,7 @@ python3 tests/accounting-physics/run.py /absolute/path/to/new/physics-output
 python3 tests/accounting-prediction/run.py /absolute/path/to/new/prediction-output
 python3 tests/accounting-cycles/run.py /absolute/path/to/new/cycle-output
 python3 tests/accounting-large/run.py /absolute/path/to/new/large-output
+python3 tests/accounting-steady/run.py /absolute/path/to/new/steady-output
 python3 tests/accounting-shadow/run.py /absolute/path/to/new/shadow-output
 python3 tests/accounting-content/run.py /absolute/path/to/new/content-output
 python3 tests/accounting-conveyors/run.py /absolute/path/to/new/conveyors-output
@@ -354,7 +355,11 @@ one-way and small lines and blocks without access, and counts the steps on one o
 The large base check runs made-up bases: 400 small ones with and without the rechecks
 of recipes that cannot become feasible, and one with 69 production blocks and 636
 inventories against the time limit. `bench HOURS SECONDS` after the directory prints
-the steps, their cost and the time credited.
+the steps, their cost and the time credited. Add `full` for full batteries and `sun` for
+solar panels.
+The steady check compares jumping over steady operation with calculating every step, on
+40 small and 4 large made-up bases, which takes about two minutes. `[BASES] [HOURS]
+[SEED,SEED,...]` after the directory picks others.
 The content check runs the exact content hash methods on stub definitions. It fails when a
 repeated sweep fingerprints definitions by reflection again, or when the stored hash format changes.
 

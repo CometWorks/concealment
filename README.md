@@ -116,8 +116,13 @@ is not calculated step by step: the calculation jumps ahead to the next change. 
 fifth of the time is used up it also jumps where full batteries make the reactors' output
 uneven. Production stays exact there, but fuel is estimated: reactors are
 charged the energy they deliver plus 15%, and uranium the base refines itself counts as
-fuel. Explicit `Off` and `Conceal`
-choices keep their meanings. The cap uses elapsed world time (225,000 clock units per hour). Native world time advances 16 ms per engine frame;
+fuel. Recording a base before
+it goes offline runs on the game thread, so the server stands still meanwhile. It may
+take `OfflineRecordingMaxSeconds` (5 by default), in Cluster mode too, shared by all that
+go offline in the same frame, with at least 0.1 s for each. A Cluster unloads a base
+that takes longer without a recording: it gets no credit for that absence.
+Standalone keeps simulating it instead of concealing it. The server log names the group.
+Explicit `Off` and `Conceal` choices keep their meanings. The cap uses elapsed world time (225,000 clock units per hour). Native world time advances 16 ms per engine frame;
 resource phases retain native 60 Hz units, and server downtime earns nothing.
 
 Profiles, stock identities and application receipts live in grid object builders,
@@ -328,6 +333,7 @@ python3 tests/accounting-cycles/run.py /absolute/path/to/new/cycle-output
 python3 tests/accounting-large/run.py /absolute/path/to/new/large-output
 python3 tests/accounting-shadow/run.py /absolute/path/to/new/shadow-output
 python3 tests/accounting-content/run.py /absolute/path/to/new/content-output
+python3 tests/accounting-conveyors/run.py /absolute/path/to/new/conveyors-output
 ```
 
 The clock/JSON-boundary check consumes the built production DLL and native DS references. The recovery check extracts
@@ -342,6 +348,9 @@ Approximate fallback when the saved solar rotation period differs from the curre
 The cycle check compares exact model sources with cycle skipping disabled, including
 staggered battery phases and fuel, tier, solar and zone boundaries. It is a synthetic
 model check; the retained native Auto oracle remains in `tests/accounting-auto`.
+The conveyors check compares the searches for connected gas blocks and reachable
+inventories with one search per pair of blocks on 3,000 made-up conveyor networks with
+one-way and small lines and blocks without access, and counts the steps on one of 50,000 blocks.
 The large base check runs made-up bases: 400 small ones with and without the rechecks
 of recipes that cannot become feasible, and one with 69 production blocks and 636
 inventories against the time limit. `bench HOURS SECONDS` after the directory prints

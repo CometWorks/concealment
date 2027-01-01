@@ -2,6 +2,7 @@
 // See ServerPlugin/Accounting/LICENSE and NOTICE for the retained permission notice.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -23,18 +24,20 @@ internal static partial class OfflineModel
 
 	/// <summary><paramref name="maxEvents"/> (SE-1096, offline.compensateMaxEvents) bounds the work like
 	/// <paramref name="maxFrames"/> bounds the time: the model stops at the event boundary it reached, the result is
-	/// Capped with the Frames simulated, and the rest of the interval is forfeited. Past <see cref="EventLimit"/> it fails.</summary>
-	internal static OfflineResult Simulate(OfflineProfile profile, long wakeFrame, long maxFrames, int maxEvents = int.MaxValue)
+	/// Capped with the Frames simulated, and the rest of the interval is forfeited. Past <see cref="EventLimit"/> it fails.
+	/// <paramref name="maxSeconds"/> (SE-3421) bounds the time the model itself takes, in the same way.</summary>
+	internal static OfflineResult Simulate(OfflineProfile profile, long wakeFrame, long maxFrames, int maxEvents = int.MaxValue, double maxSeconds = double.PositiveInfinity)
 	{
 		Validate(profile);
 		if (maxEvents < 1) throw new InvalidDataException("Offline event budget must be positive");
 		profile.Index = new(profile);
-		try { return Run(profile, wakeFrame, maxFrames, maxEvents); }
+		try { return Run(profile, wakeFrame, maxFrames, maxEvents, maxSeconds); }
 		finally { ModelIndex.Release(profile); }
 	}
 
-	private static OfflineResult Run(OfflineProfile profile, long wakeFrame, long maxFrames, int maxEvents)
+	private static OfflineResult Run(OfflineProfile profile, long wakeFrame, long maxFrames, int maxEvents, double maxSeconds)
 	{
+		long started = Stopwatch.GetTimestamp();
 		var index = profile.Index;
 		if (wakeFrame < profile.SimulatedThrough || maxFrames < 0) throw new InvalidDataException("Offline clock moved backwards");
 		string migration = null;
@@ -77,8 +80,10 @@ internal static partial class OfflineModel
 		var cycles = new StorageCycles(profile);
 		while (true)
 		{
-			if (result.Events >= maxEvents)
+			bool outOfTime = Stopwatch.GetElapsedTime(started).TotalSeconds >= maxSeconds;
+			if (result.Events >= maxEvents || outOfTime)
 			{
+				result.OutOfTime = outOfTime;
 				result.Frames = (long)Math.Floor(elapsed / engineFramesPerClockFrame + Epsilon);
 				result.Capped = true;
 				break;
@@ -242,7 +247,7 @@ internal static partial class OfflineModel
 			foreach (var recipe in production.Recipes.Where(r => !CanMake(profile, r, production.Refinery ? 0.000001m : 1m)))
 			{
 				decimal units = production.Refinery ? 0.000001m : 1m;
-				bool improving = false;
+				bool improving = false, starved = false;
 				foreach (var material in recipe.Inputs)
 				{
 					decimal rate = 0;
@@ -250,21 +255,26 @@ internal static partial class OfflineModel
 						foreach (int i in material.Inventories) if (byInventory.TryGetValue(i, out decimal value)) rate += value;
 					decimal missing = material.Amount * units - Available(profile, material);
 					if (missing > 0 && rate > 0) { step = Math.Min(step, (double)(missing / rate)); improving = true; }
+					else if (missing > 0) { starved = true; break; }
 				}
+				// SE-3421: without an ingredient that nothing brings, the recipe stays infeasible for the whole step, whatever
+				// the others do. Rechecking it each production tick only made more steps.
+				if (starved) continue;
 				if (recipe.Outputs.Any(m => changes.Any(c => c.Value < 0 && Enumerable.Contains(m.Inventories, c.Key.Inventory)))) improving = true;
 				if (improving) step = Math.Min(step, Math.Max(1, production.TickFrames));
 			}
 			foreach (var change in changes)
 				if (change.Value < 0)
 					step = Math.Min(step, (double)(Amount(inventories[change.Key.Inventory], change.Key.Item) / -change.Value));
-			for (int i = 0; i < inventories.Count; i++)
+			var fillRates = new Dictionary<int, (decimal Volume, decimal Mass)>();
+			foreach (var change in changes)
 			{
-				decimal volumeRate = 0, massRate = 0;
-				foreach (var change in changes.Where(c => c.Key.Inventory == i))
-				{
-					var item = profile.Items[change.Key.Item];
-					volumeRate += change.Value * item.Volume; massRate += change.Value * item.Mass;
-				}
+				var item = profile.Items[change.Key.Item];
+				ref var rate = ref CollectionsMarshal.GetValueRefOrAddDefault(fillRates, change.Key.Inventory, out _);
+				rate.Volume += change.Value * item.Volume; rate.Mass += change.Value * item.Mass;
+			}
+			foreach (var (i, (volumeRate, massRate)) in fillRates)
+			{
 				if (volumeRate > 0) step = Math.Min(step, (double)(Math.Max(0, inventories[i].MaxVolume - Volume(profile, i)) / volumeRate));
 				if (massRate > 0) step = Math.Min(step, (double)(Math.Max(0, inventories[i].MaxMass - Mass(profile, i)) / massRate));
 			}
@@ -643,33 +653,32 @@ internal static partial class OfflineModel
 		// every call (107 cargos on a base), it was most of a long wake's model time: infeasible recipes are checked
 		// again each event, and their input legs return before any output leg. Inputs come first, so an inventory's
 		// earlier input changes wait in order and are replayed onto the same expressions: the same values.
-		var freeVolume = new decimal[p.Inventories.Count];
-		var freeMass = new decimal[p.Inventories.Count];
-		var known = new bool[p.Inventories.Count];
+		// SE-3421: a dictionary, since most checks touch a few of the inventories; arrays for all of them were most of a step.
+		var free = new Dictionary<int, (decimal Volume, decimal Mass)>();
 		Dictionary<int, List<(decimal Volume, decimal Mass)>> waiting = null;
 		void Room(int i)
 		{
-			if (known[i]) return;
-			known[i] = true;
-			freeVolume[i] = Math.Max(0, p.Inventories[i].MaxVolume - Volume(p, i));
-			freeMass[i] = Math.Max(0, p.Inventories[i].MaxMass - Mass(p, i));
+			if (free.ContainsKey(i)) return;
+			decimal volume = Math.Max(0, p.Inventories[i].MaxVolume - Volume(p, i)), mass = Math.Max(0, p.Inventories[i].MaxMass - Mass(p, i));
 			if (waiting != null && waiting.Remove(i, out var changes))
-				foreach (var change in changes) { freeVolume[i] -= change.Volume; freeMass[i] -= change.Mass; }
+				foreach (var change in changes) { volume -= change.Volume; mass -= change.Mass; }
+			free[i] = (volume, mass);
 		}
 		foreach (var leg in recipe.Inputs.Select(m => (Material: m, Sign: -1)).Concat(recipe.Outputs.Select(m => (Material: m, Sign: 1))))
 		{
 			var material = leg.Material; var item = p.Items[material.Item];
 			decimal left = material.Amount * units;
-			foreach (int i in material.Inventories)
+			foreach (int i in leg.Sign < 0 && p.Index != null ? p.Index.Holders(p, material) : material.Inventories)
 			{
 				var key = (i, material.Item);
-				if (!stock.ContainsKey(key)) stock[key] = Amount(p.Inventories[i], material.Item);
+				if (!stock.TryGetValue(key, out decimal held)) held = Amount(p.Inventories[i], material.Item);
 				if (leg.Sign > 0) Room(i);
-				decimal fits = leg.Sign < 0 ? stock[key] : Math.Min(item.Volume > 0 ? freeVolume[i] / item.Volume : decimal.MaxValue / 4,
-					item.Mass > 0 ? freeMass[i] / item.Mass : decimal.MaxValue / 4);
+				decimal fits = leg.Sign < 0 ? held : Math.Min(item.Volume > 0 ? free[i].Volume / item.Volume : decimal.MaxValue / 4,
+					item.Mass > 0 ? free[i].Mass / item.Mass : decimal.MaxValue / 4);
 				decimal amount = Math.Min(left, fits), delta = amount * leg.Sign;
-				stock[key] += delta; deltas[key] = CollectionExtensions.GetValueOrDefault(deltas, key) + delta;
-				if (known[i]) { freeVolume[i] -= delta * item.Volume; freeMass[i] -= delta * item.Mass; }
+				if (delta == 0) continue; // SE-3421: most cargos hold nothing of an item
+				stock[key] = held + delta; deltas[key] = CollectionExtensions.GetValueOrDefault(deltas, key) + delta;
+				if (free.TryGetValue(i, out var room)) free[i] = (room.Volume - delta * item.Volume, room.Mass - delta * item.Mass);
 				else
 				{
 					waiting ??= new();
@@ -747,13 +756,14 @@ internal static partial class OfflineModel
 
 	private static void Add(OfflineInventory inventory, string item, decimal amount)
 	{
-		inventory.Memo?.Changed();
 		if (amount > 0)
 		{
 			var stack = inventory.Stacks.FirstOrDefault(s => s.Item == item);
+			inventory.Memo?.Changed(item, stack == null);
 			if (stack == null) inventory.Stacks.Add(new() { Item = item, Amount = amount }); else stack.Amount += amount;
 			return;
 		}
+		inventory.Memo?.Changed(item, false);
 		foreach (var stack in inventory.Stacks.Where(s => s.Item == item))
 		{
 			decimal removed = Math.Min(stack.Amount, -amount);

@@ -72,6 +72,13 @@ static class Program
         catch (InvalidOperationException) { failed = true; }
         Check(failed && AccountingEngine.Committed.Count == 0, "transient failure fails the load with no partial commit");
 
+        // 5. A wake cut off by the time limit (SE-3421) is applied with what it got to, and the node log says so.
+        Check(!MyLog.Default.Lines.Any(l => l.Contains("cut off")), "no wake was cut off so far");
+        AccountingEngine.Wake.Limit = 0;
+        AccountingEngine.Apply(entities, Wake(_ => null), members);
+        Check(AccountingEngine.Committed.SequenceEqual([20L]) && AccountingEngine.Results[20] is { Capped: true, OutOfTime: true, Frames: 0 }, "cut off group applied");
+        Check(MyLog.Default.Lines.Count(l => l.Contains("group 20 cut off by OfflineCompensationMaxSeconds=0 after 0 events: 0 of ")) == 1, "the cut is logged once: " + MyLog.Default.Lines[^1]);
+
         Console.WriteLine($"PASS {checks} solar shadow allowance round-trip and recovery Apply checks (exact production model and Apply)");
     }
 }

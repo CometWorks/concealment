@@ -113,8 +113,9 @@ excess is forfeited through the actual reveal time. The calculation itself may t
 too: the base is not in the world until it is done. What it did not get to in that
 time is forfeited as well, and the server log names the group. Recording a base before
 it goes offline runs on the game thread, so the server stands still meanwhile. It may
-take `OfflineRecordingMaxSeconds` (5 by default), in Cluster mode too. A Cluster unloads
-a base that takes longer without a recording: it gets no credit for that absence.
+take `OfflineRecordingMaxSeconds` (5 by default), in Cluster mode too, shared by all that
+go offline in the same frame, with at least 0.1 s for each. A Cluster unloads a base
+that takes longer without a recording: it gets no credit for that absence.
 Standalone keeps simulating it instead of concealing it. The server log names the group.
 Explicit `Off` and `Conceal` choices keep their meanings. The cap uses elapsed world time (225,000 clock units per hour). Native world time advances 16 ms per engine frame;
 resource phases retain native 60 Hz units, and server downtime earns nothing.

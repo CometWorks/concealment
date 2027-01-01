@@ -209,9 +209,11 @@ internal static partial class AccountingEngine
 		return complete;
 	}
 
-	private static long CaptureDeadline() => Stopwatch.GetTimestamp() + (long)(MaxCaptureSeconds * Stopwatch.Frequency);
+	private static readonly RecordingTime Recording = new();
+	private static long CaptureDeadline() => Stopwatch.GetTimestamp()
+		+ (long)(Recording.Left(MySession.Static.GameplayFrameCounter, MaxCaptureSeconds) * Stopwatch.Frequency);
 
-	/// <summary>False when the time limit of this unload ended the recording: the group then gets no credit for its absence.</summary>
+	/// <summary>False when the time limit ended the recording: the group then gets no credit for its absence.</summary>
 	private static bool TryCapture(MyCubeGrid[] grids, Census census, bool quick, long deadline, out OfflineProfile profile)
 	{
 		long start = Stopwatch.GetTimestamp();
@@ -229,6 +231,7 @@ internal static partial class AccountingEngine
 			MyLog.Default?.WriteLineAndConsole($"[Concealment] group {census.Group} gets no offline credit: OfflineRecordingMaxSeconds={MaxCaptureSeconds} is over");
 			return false;
 		}
+		finally { Recording.Spend(Stopwatch.GetElapsedTime(start).TotalSeconds); }
 	}
 
 	internal static OfflineProfile[] CaptureForDrain(ulong partition, MyCubeGrid[][] groups, MyCubeGrid[] occluders)

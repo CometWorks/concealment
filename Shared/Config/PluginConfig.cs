@@ -198,7 +198,7 @@ public class PluginConfig : IPluginConfig
 
 #if MAGNETAR
     [DoubleOption(0.01, 60.0,
-        "Longest time in seconds that the server may stand still to record a base or ship for its offline absence. One that takes longer gets no credit for the absence. Applies in Cluster mode too.",
+        "Longest time in seconds that the server may stand still to record the bases and ships that go offline together. One that takes longer gets no credit for the absence. Applies in Cluster mode too.",
         Parent = "rules")]
 #endif
     public double OfflineRecordingMaxSeconds

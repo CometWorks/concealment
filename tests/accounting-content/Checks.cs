@@ -1,7 +1,7 @@
 using System.Diagnostics;
 
-// Golden hash of ids d0,d1,d2 from the uncached fingerprint (concealment 4dd2ecf); caching must not change stored hashes.
-const string Golden = "44BCDE439CF94E8BC65C35353F7B8B171B2AA8E083CEA01B8C5275EA4328A4FA";
+// Golden hash of ids d0,d1,d2 in the format mod files, settings, definitions (SE-2849).
+const string Golden = "E797840B64A4C6E8.248EB12204CFAE64.D38348BC2221DABA087BAB18BE6D5C6FD215ACBA5EB6E18F9A691B1BED809495.F3B3F3B3F3B3";
 int checks = 0;
 void Check(bool ok, string message) { checks++; if (!ok) throw new Exception("FAIL: " + message); }
 
@@ -38,12 +38,42 @@ Check(changed != golden, "a changed session setting changes the hash");
 MySession.Static.RefinerySpeedMultiplier = 1;
 Check(Subject.ContentHash(["d0", "d1", "d2"]) == golden, "the setting restored gives the old hash");
 
+// SE-2849: a save and a load of the world change the last digits of the sun direction.
+MySector.SunProperties.BaseSunDirectionNormalized.X += 0.0000003f;
+Check(Subject.ContentHash(["d0", "d1", "d2"]) == golden, "the last digits of the sun direction don't count");
+MySector.SunProperties.BaseSunDirectionNormalized.X -= 0.1f;
+string sun = Subject.ContentHash(["d0", "d1", "d2"]);
+Check(sun != golden, "another sun direction gives another hash");
+Check(Subject.Mismatch(golden, sun, ["d0", "d1", "d2"]) == "content mismatch (mod list, sun or session settings)", "the mismatch names the settings: " + Subject.Mismatch(golden, sun, ["d0", "d1", "d2"]));
+Check(Subject.Mismatch(new string('A', 64), golden, ["d0"]).Contains("another version"), "a hash of the old format is told apart");
+MySector.SunProperties.BaseSunDirectionNormalized.X += 0.1f;
+
 // A new session (world reload) fingerprints the definitions again.
 int before = TestDefinition.Reads;
 var mods = MySession.Static.Mods;
 MySession.Static = new() { Mods = mods };
 while (!Subject.ContentReady) Thread.Sleep(1);
 Check(Subject.ContentHash(["d0", "d1", "d2"]) == golden && TestDefinition.Reads == before + 3, "a new session drops the cache");
+
+// SE-2849: the number of a text id depends on what the process asked for before, so another process has another one.
+string Named(string displayName, params string[] askedBefore)
+{
+	VRage.Utils.MyStringId.Restart();
+	foreach (string text in askedBefore) VRage.Utils.MyStringId.GetOrCompute(text);
+	MyDefinitionManager.Static.Definitions["named"] = new NamedDefinition
+	{
+		BuildType = VRage.Utils.MyStringId.GetOrCompute("Refinery"),
+		DisplayNameEnum = VRage.Utils.MyStringId.GetOrCompute(displayName),
+	};
+	MySession.Static = new() { Mods = mods };
+	while (!Subject.ContentReady) Thread.Sleep(1);
+	return Subject.ContentHash(["named"]);
+}
+string first = Named("DisplayName_Block_Refinery");
+Check(Named("DisplayName_Block_Refinery", "asked", "earlier") == first, "another process gives the same definition the same hash");
+string other = Named("DisplayName_Block_Assembler");
+Check(other != first, "another text gives another hash");
+Check(Subject.Mismatch(first, other, ["named"]) == "content mismatch (block definitions: 1 differ, named)", "the mismatch names the definition: " + Subject.Mismatch(first, other, ["named"]));
 
 bool missing = false;
 try { Subject.ContentHash(["nope"]); } catch (InvalidDataException) { missing = true; }

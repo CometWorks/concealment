@@ -19,7 +19,9 @@ class MySession
 	public bool CreativeMode, SimplifiedSimulation;
 }
 class MyFinalBuildConstants { public static string APP_VERSION_STRING = "1.206.032"; }
-class MySunProperties { public string BaseSunDirectionNormalized = "X:0 Y:0 Z:-1", SunRotationAxis = "X:0 Y:1 Z:0"; }
+struct Vector3 { public float X, Y, Z; }
+class MyLog { public static MyLog Default = new(); public void WriteLineAndConsole(string text) => Console.WriteLine(text); }
+class MySunProperties { public Vector3 BaseSunDirectionNormalized = new() { X = 0.4471f, Y = 0.0228f, Z = -0.8942f }; }
 class MySector { public static MySunProperties SunProperties = new(); }
 class MyDefinitionManager
 {
@@ -27,6 +29,25 @@ class MyDefinitionManager
 	public Dictionary<string, object> Definitions = new();
 	public object GetDefinition(MyDefinitionId id) => Definitions.TryGetValue(id.Text, out var d) ? d : null;
 }
+namespace VRage.Utils
+{
+	// Like the game's: every process numbers the texts in the order it first asks for them.
+	struct MyStringId
+	{
+		private static readonly List<string> Texts = [""];
+		public int m_id;
+		public int Id => m_id;
+		public string String => Texts[m_id];
+		public static MyStringId GetOrCompute(string text)
+		{
+			if (!Texts.Contains(text)) Texts.Add(text);
+			return new() { m_id = Texts.IndexOf(text) };
+		}
+		/// <summary>Another process: the numbering starts anew.</summary>
+		public static void Restart() => Texts.RemoveRange(1, Texts.Count - 1);
+	}
+}
+class NamedDefinition { public VRage.Utils.MyStringId BuildType; public VRage.Utils.MyStringId? DisplayNameEnum; }
 namespace VRage.FileSystem { static class MyFileSystem { public static string ContentPath = "/game/Content/"; } }
 
 // A block definition with nested data, so a reflection walk costs about what a real one does.

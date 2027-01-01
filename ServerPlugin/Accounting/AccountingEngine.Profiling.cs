@@ -83,7 +83,8 @@ internal static partial class AccountingEngine
 		if (grid.GridSystems?.JumpSystem?.IsJumping == true) return "jumping";
 		if (grid.Components.Get<Sandbox.Game.GameSystems.MyEntityThrustComponent>()?.ControlThrust.LengthSquared() > 0.000001f
 			|| grid.Components.Get<Sandbox.Game.GameSystems.MyEntityThrustComponent>()?.AutoPilotControlThrust.LengthSquared() > 0.000001f) return "thrust";
-		if (grid.Physics != null && (grid.Physics.LinearVelocity.LengthSquared() > 0.0025f || grid.Physics.AngularVelocity.LengthSquared() > 0.0025f
+		// A body asleep keeps the acceleration of its last step awake: the game updates it only while the body moves.
+		if (grid.Physics is { IsActive: true } && (grid.Physics.LinearVelocity.LengthSquared() > 0.0025f || grid.Physics.AngularVelocity.LengthSquared() > 0.0025f
 			|| grid.Physics.LinearAcceleration.LengthSquared() > 0.0025f || grid.Physics.AngularAcceleration.LengthSquared() > 0.0025f)) return "moving";
 		foreach (var block in grid.GetFatBlocks())
 		{

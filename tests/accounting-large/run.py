@@ -19,15 +19,22 @@ for name in (
     "OfflineModel.cs",
     "OfflineModel.Cycles.cs",
     "OfflineModel.Index.cs",
+    "OfflineModel.Steady.cs",
 ):
     shutil.copy2(repo / "ServerPlugin/Accounting" / name, out / name)
 # The same model with the rechecks, to compare the results with.
-for name in ("OfflineModel.cs", "OfflineModel.Cycles.cs"):
+for name in ("OfflineModel.cs", "OfflineModel.Cycles.cs", "OfflineModel.Steady.cs"):
     text = (out / name).read_text().replace("OfflineModel", "PollingModel")
     if name == "OfflineModel.cs":
         assert text.count("if (starved) continue;") == 1
         text = text.replace("if (starved) continue;", "")
         text = text.replace("{ starved = true; break; }", "{ }")
+        fills = "if (filled > 0) step = Math.Min(step, filled);"
+        assert text.count(fills) == 1
+        text = text.replace(
+            fills,
+            "if (filled > 0) step = Math.Min(step, Math.Min(filled, production.TickFrames));",
+        )
     (out / name.replace("Offline", "Polling")).write_text(text)
 shutil.copy2(Path(__file__).with_name("Program.cs"), out / "Program.cs")
 (out / "Large.csproj").write_text(

@@ -177,7 +177,7 @@ internal static partial class AccountingEngine
 			if (census.EnvironmentSignature != environment) { census.EnvironmentSignature = environment; census.ClearCurves(); }
 			if (MySession.Static.CreativeMode)
 			{
-				if (!TryCapture(grids, census, quick: true, deadline, out census.Last)) continue;
+				if (!TryCapture(grids, census, quick: true, deadline, out census.Last)) { complete &= census.OverTime; continue; }
 				census.Last.Confidence = "Creative"; census.State = "complete"; continue;
 			}
 			if (!quick && Frame - census.Since < HostSettings.GetInt("offline.settleFrames")) { complete = false; continue; }
@@ -198,7 +198,7 @@ internal static partial class AccountingEngine
 			if (!quick && census.Observations.Count > 0 && Frame - census.ObservationSince < RequiredObservationFrames)
 			{ census.State = "observing"; complete = false; continue; }
 			if (Stopwatch.GetTimestamp() < census.NextCapture) { complete &= census.State == "complete"; continue; }
-			if (!TryCapture(grids, census, quick, deadline, out census.Last)) continue;
+			if (!TryCapture(grids, census, quick, deadline, out census.Last)) { complete &= census.OverTime; continue; }
 			if (!quick && ScheduleMeasurements(grids, census.Last)) { census.State = "production"; complete = false; continue; }
 			if (census.Last.Unknowns.Count > 0 && HostSettings.Get("offline.unknownBlocks") == "Block") { census.State = "unknown-blocked"; complete = false; continue; }
 			census.State = "complete";
@@ -227,12 +227,17 @@ internal static partial class AccountingEngine
 		}
 		catch (CaptureOverTimeException)
 		{
-			census.OverTime = true; census.State = "over-time"; profile = null;
-			MyLog.Default?.WriteLineAndConsole($"[Concealment] group {census.Group} gets no offline credit: OfflineRecordingMaxSeconds={MaxCaptureSeconds} is over");
+			// One that only had the rest from others in this frame gets another chance: Prepare comes back in a second.
+			census.OverTime = Recording.MostLeft(MaxCaptureSeconds);
+			census.State = "over-time"; profile = null;
+			if (census.OverTime) LogNoCredit(census);
 			return false;
 		}
 		finally { Recording.Spend(Stopwatch.GetElapsedTime(start).TotalSeconds); }
 	}
+
+	private static void LogNoCredit(Census census) => MyLog.Default?.WriteLineAndConsole($"[Concealment] group {census.Group} gets no offline credit: OfflineRecordingMaxSeconds={MaxCaptureSeconds} is over"
+		+ (census.OverTime ? "" : ", mostly used by others in the same frame"));
 
 	internal static OfflineProfile[] CaptureForDrain(ulong partition, MyCubeGrid[][] groups, MyCubeGrid[] occluders)
 	{
@@ -261,7 +266,8 @@ internal static partial class AccountingEngine
 				// A stop's unprofiled environmental/scripted blocks freeze. Other stocks still compensate.
 				census = new() { Group = group, Members = grids.Select(g => g.EntityId).ToArray(), Since = Frame, Signature = Signature(grids) };
 			}
-			if (census.OverTime || !TryCapture(grids, census, quick, deadline, out var profile)) continue;
+			if (census.OverTime) continue;
+			if (!TryCapture(grids, census, quick, deadline, out var profile)) { if (!census.OverTime) LogNoCredit(census); continue; }
 			if (!quick && census.State != "complete") throw new InvalidOperationException("Profile is not complete before freeze");
 			profiles.Add(profile);
 		}

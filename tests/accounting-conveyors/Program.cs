@@ -86,12 +86,15 @@ catch (TimeoutException) { Check(left == -1, "the time limit ends the search at 
 // Units that go offline in the same frame share the limit, and a small one is still recorded after a very large one.
 var time = new RecordingTime();
 Check(time.Left(1, 5) == 5, "the first unit of a frame has the whole limit");
+Check(time.MostLeft(5), "one that had the whole limit is too slow");
 time.Spend(3);
+Check(!time.MostLeft(5), "one that had only the rest is tried again");
 Check(time.Left(1, 5) == 2, "the next one has what is left");
 time.Spend(3);
 Check(time.Left(1, 5) == RecordingTime.Least, "a small base still has time");
 Check(time.Left(2, 5) == 5, "the next frame starts anew");
 Check(time.Left(2, 0.01) == 0.01, "a shorter limit holds");
+Check(time.MostLeft(0.01), "also with a short limit");
 Console.WriteLine($"PASS {checks} checks");
 
 sealed class Node(long id)

@@ -55,8 +55,7 @@ internal sealed class ConveyorAccess(MyCubeBlock[] blocks, Action inTime)
 		return found[Graph.Number(remote.ConveyorEndpoint)];
 	}
 
-	/// <summary>As MyConveyorLine.GetOtherVertex, but without its global switch for the direction, which conveyor updates on
-	/// other threads turn around for a moment.</summary>
+	/// <summary>As MyConveyorLine.GetOtherVertex, and says whether large items fit.</summary>
 	private static IEnumerable<(IMyConveyorEndpoint, bool)> Lines(IMyConveyorEndpoint endpoint)
 	{
 		for (int i = 0; i < endpoint.GetNeighborCount(); i++)

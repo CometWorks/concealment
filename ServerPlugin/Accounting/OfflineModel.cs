@@ -25,17 +25,18 @@ internal static partial class OfflineModel
 	/// <summary><paramref name="maxEvents"/> (SE-1096, offline.compensateMaxEvents) bounds the work like
 	/// <paramref name="maxFrames"/> bounds the time: the model stops at the event boundary it reached, the result is
 	/// Capped with the Frames simulated, and the rest of the interval is forfeited. Past <see cref="EventLimit"/> it fails.
-	/// <paramref name="maxSeconds"/> (SE-3421) bounds the time the model itself takes, in the same way.</summary>
-	internal static OfflineResult Simulate(OfflineProfile profile, long wakeFrame, long maxFrames, int maxEvents = int.MaxValue, double maxSeconds = double.PositiveInfinity)
+	/// <paramref name="maxSeconds"/> (SE-3421) bounds the time the model itself takes, in the same way.
+	/// After <paramref name="exactSeconds"/> fuel is estimated, so that a base with full batteries can jump ahead as well (see SteadyJump).</summary>
+	internal static OfflineResult Simulate(OfflineProfile profile, long wakeFrame, long maxFrames, int maxEvents = int.MaxValue, double maxSeconds = double.PositiveInfinity, double exactSeconds = double.PositiveInfinity)
 	{
 		Validate(profile);
 		if (maxEvents < 1) throw new InvalidDataException("Offline event budget must be positive");
 		profile.Index = new(profile);
-		try { return Run(profile, wakeFrame, maxFrames, maxEvents, maxSeconds); }
+		try { return Run(profile, wakeFrame, maxFrames, maxEvents, maxSeconds, exactSeconds); }
 		finally { ModelIndex.Release(profile); }
 	}
 
-	private static OfflineResult Run(OfflineProfile profile, long wakeFrame, long maxFrames, int maxEvents, double maxSeconds)
+	private static OfflineResult Run(OfflineProfile profile, long wakeFrame, long maxFrames, int maxEvents, double maxSeconds, double exactSeconds)
 	{
 		long started = Stopwatch.GetTimestamp();
 		var index = profile.Index;
@@ -78,11 +79,16 @@ internal static partial class OfflineModel
 			.Where(s => s.Source.PowerSink >= 0 && s.Source.IdlePower >= 0).GroupBy(s => s.Source.PowerSink).ToArray();
 		bool singleFeedbackStep = false;
 		var cycles = new StorageCycles(profile);
+		var steady = new SteadyJump(profile, result, duration);
 		while (true)
 		{
-			bool outOfTime = Stopwatch.GetElapsedTime(started).TotalSeconds >= maxSeconds;
+			double seconds = Stopwatch.GetElapsedTime(started).TotalSeconds;
+			bool outOfTime = seconds >= maxSeconds;
+			steady.Estimates = seconds >= exactSeconds;
+			if (steady.Estimates && result.Confidence == "Exact") result.Confidence = "Approximate";
 			if (result.Events >= maxEvents || outOfTime)
 			{
+				steady.Drop(ref elapsed);
 				result.OutOfTime = outOfTime;
 				result.Frames = (long)Math.Floor(elapsed / engineFramesPerClockFrame + Epsilon);
 				result.Capped = true;
@@ -155,8 +161,12 @@ internal static partial class OfflineModel
 			// Working state and chip renewal use the SAME allocated electricity as production.
 			// Losing power removes the bubble and pauses its paid credit; recovery recreates it
 			// with vanilla's activation delay. Neither transition switches the functional block off.
-			if (UpdateZones(profile, required, input, result)) { cycles.Reset(); continue; }
-			if (elapsed + Epsilon >= duration) break;
+			if (UpdateZones(profile, required, input, result, steady.Assembled)) { cycles.Reset(); continue; }
+			if (elapsed + Epsilon >= duration)
+			{
+				if (!steady.Unconfirmed) break;
+				steady.Drop(ref elapsed); continue;
+			}
 			// Only a fast closed feedback cycle aliases the native storage sampler. Keep
 			// steady flow on the existing integral; finish any timer interval a cycle entered.
 			if (feedback?.Cycling == true)
@@ -193,22 +203,27 @@ internal static partial class OfflineModel
 				if (store.Kind == "Battery" && storageRate[i] > 0) storageRate[i] *= store.RechargeEfficiency;
 				if (store.Sampling || store.Creative) storageRate[i] = 0;
 			}
-			double step = duration - elapsed;
+			double step = duration - elapsed, sunEnd = double.PositiveInfinity;
+			// SE-3421: while estimating, the reactors settle together, and so do the batteries.
+			double Together(double frames) => frames - Mod(elapsed + Epsilon, frames) + Epsilon;
+			double together = Together(SteadyJump.SettleFrames);
 			for (int i = 0; i < profile.Sources.Count; i++)
 			{
 				var source = profile.Sources[i];
 				if (source.FuelTickFrames <= 0) continue;
-				if (maximum[i] > 0) step = Math.Min(step, Math.Max(1, source.FuelTickFrames - source.FuelElapsedFrames));
+				if (maximum[i] > 0) step = Math.Min(step, steady.Estimates ? together : Math.Max(1, source.FuelTickFrames - source.FuelElapsedFrames));
 				if (source.FuelTier2AfterFrames > Epsilon) step = Math.Min(step, source.FuelTier2AfterFrames);
 			}
 			if (profile.SunPeriodFrames > 0 && profile.Sources.Any(s => s.Curve is { Length: > 1 }))
 			{
-				step = Math.Min(step, profile.Sources.Where(s => s.Curve is { Length: > 1 }).Min(source =>
+				sunEnd = profile.Sources.Where(s => s.Curve is { Length: > 1 }).Min(source =>
 				{
 					if (profile.SunPath != null) return profile.SunPath.UntilBinChange(profile, address, source.Curve.Length);
 					double position = SunPosition(angleFrame, profile.SunPeriodFrames, source.Curve.Length);
 					return (Math.Floor(position) + 1 - position) * (profile.SunPeriodFrames / source.Curve.Length) * engineFramesPerClockFrame;
-				}));
+				});
+				step = Math.Min(step, sunEnd);
+				sunEnd += elapsed;
 			}
 			foreach (var zone in profile.Upkeep.Where(z => z.Enabled && z.Exists))
 				step = Math.Min(step, Math.Max(Epsilon, zone.ActivationRemainingFrames > Epsilon ? zone.ActivationRemainingFrames : zone.RemainingFrames));
@@ -216,7 +231,7 @@ internal static partial class OfflineModel
 			// interval. Every boundary itself still runs through ordinary settlement.
 			double cycleBoundary = elapsed + step;
 			foreach (var store in profile.Storage.Where(s => s.Sampling && s.Enabled))
-				step = Math.Min(step, Math.Max(1, store.TickFrames - store.ElapsedFrames));
+				step = Math.Min(step, Math.Min(steady.Estimates ? Together(store.TickFrames) : double.PositiveInfinity, Math.Max(1, store.TickFrames - store.ElapsedFrames)));
 			for (int i = 0; i < choice.Length; i++)
 			{
 				var production = profile.Production[i];
@@ -247,25 +262,34 @@ internal static partial class OfflineModel
 			foreach (var recipe in production.Recipes.Where(r => !CanMake(profile, r, production.Refinery ? 0.000001m : 1m)))
 			{
 				decimal units = production.Refinery ? 0.000001m : 1m;
-				bool improving = false, starved = false;
+				bool starved = false; double filled = 0;
 				foreach (var material in recipe.Inputs)
 				{
 					decimal rate = 0;
 					if (changesByItem.TryGetValue(material.Item, out var byInventory))
 						foreach (int i in material.Inventories) if (byInventory.TryGetValue(i, out decimal value)) rate += value;
 					decimal missing = material.Amount * units - Available(profile, material);
-					if (missing > 0 && rate > 0) { step = Math.Min(step, (double)(missing / rate)); improving = true; }
+					if (missing > 0 && rate > 0)
+					{
+						double wait = (double)(missing / rate);
+						// A bit more only where rounding would leave it short: whole frames stay whole.
+						filled = Math.Max(filled, (decimal)wait * rate < missing ? wait + Epsilon : wait);
+					}
 					else if (missing > 0) { starved = true; break; }
 				}
 				// SE-3421: without an ingredient that nothing brings, the recipe stays infeasible for the whole step, whatever
 				// the others do. Rechecking it each production tick only made more steps.
 				if (starved) continue;
-				if (recipe.Outputs.Any(m => changes.Any(c => c.Value < 0 && Enumerable.Contains(m.Inventories, c.Key.Inventory)))) improving = true;
-				if (improving) step = Math.Min(step, Math.Max(1, production.TickFrames));
+				// Nor does it start before the last missing ingredient is there.
+				if (filled > 0) step = Math.Min(step, filled);
+				else if (recipe.Outputs.Any(m => changes.Any(c => c.Value < 0 && Enumerable.Contains(m.Inventories, c.Key.Inventory)))) step = Math.Min(step, Math.Max(1, production.TickFrames));
 			}
 			foreach (var change in changes)
 				if (change.Value < 0)
-					step = Math.Min(step, (double)(Amount(inventories[change.Key.Inventory], change.Key.Item) / -change.Value));
+				{
+					double lasts = (double)(Amount(inventories[change.Key.Inventory], change.Key.Item) / -change.Value);
+					step = Math.Min(step, lasts > 0 ? lasts : Epsilon); // a rest below decimal's last digit is used up
+				}
 			var fillRates = new Dictionary<int, (decimal Volume, decimal Mass)>();
 			foreach (var change in changes)
 			{
@@ -294,6 +318,7 @@ internal static partial class OfflineModel
 				if (store.Kind == "Battery" && store.Mode != 2 && !store.Full && storageRate[i] > Epsilon && store.Capacity - store.Amount >= store.MaxInput / 2160)
 					step = Math.Min(step, Math.Max(1, Math.Ceiling((store.Capacity - store.Amount - store.MaxInput / 2160) / storageRate[i])));
 			}
+			step = Math.Min(step, steady.Left(elapsed));
 			if (feedback != null)
 			{
 				if (feedback.Period > 1 && step + Epsilon < feedback.Period)
@@ -342,16 +367,16 @@ internal static partial class OfflineModel
 				}
 				if (maximum[i] <= 0) continue; // Native timer pauses without working fuel.
 				source.FuelElapsedFrames += step;
-				if (source.FuelElapsedFrames + Epsilon < source.FuelTickFrames) continue;
+				if (steady.Estimates ? step + Epsilon < together : source.FuelElapsedFrames + Epsilon < source.FuelTickFrames) continue;
 				cycles.Reset(); // even a zero-output settlement resets the native timer
 				// MyReactor consumes the last distributed output times the whole timer,
 				// not the integral of all outputs since its previous settlement.
-				double settlementOutput = feedback?.SettlementOutput[i] ?? output[i];
-				if (settlementOutput > 0) foreach (var fuel in source.Fuel)
+				double settlement = steady.Settlement(i, (feedback?.SettlementOutput[i] ?? output[i]) * source.FuelElapsedFrames);
+				if (settlement > 0) foreach (var fuel in source.Fuel)
 				{
 					decimal debit = Math.Min(Available(profile, fuel), Math.Max(.000001m,
-						decimal.Round((decimal)(settlementOutput * source.FuelElapsedFrames) * fuel.Amount, 6, MidpointRounding.AwayFromZero)));
-					Transfer(profile, fuel, -debit);
+						decimal.Round((decimal)settlement * fuel.Amount, 6, MidpointRounding.AwayFromZero)));
+					Transfer(profile, fuel, -debit, steady.Settled);
 					if (!result.ProducerFuelConsumed.TryGetValue(source.Block, out var consumed)) result.ProducerFuelConsumed[source.Block] = consumed = [];
 					consumed[fuel.Item] = CollectionExtensions.GetValueOrDefault(consumed, fuel.Item) + debit;
 				}
@@ -364,13 +389,13 @@ internal static partial class OfflineModel
 				if (store.TickFrames > 0 && store.Enabled)
 				{
 					store.ElapsedFrames += step;
+					bool ticked = store.ElapsedFrames + Epsilon >= store.TickFrames || steady.Estimates && step + Epsilon >= Together(store.TickFrames);
 					if (!store.Sampling)
 					{
-						store.AccountedEnergy = store.ElapsedFrames + Epsilon >= store.TickFrames
-							? storageRate[i] * Mod(store.ElapsedFrames, store.TickFrames) : store.AccountedEnergy + storageRate[i] * step;
-						store.ElapsedFrames = Mod(store.ElapsedFrames, store.TickFrames);
+						if (ticked) store.ElapsedFrames = Mod(steady.Estimates ? elapsed + step : store.ElapsedFrames, store.TickFrames);
+						store.AccountedEnergy = ticked ? storageRate[i] * store.ElapsedFrames : store.AccountedEnergy + storageRate[i] * step;
 					}
-					else if (store.ElapsedFrames + Epsilon >= store.TickFrames)
+					else if (ticked)
 					{
 						double[] phaseOutput = feedback?.SettlementOutput ?? output, phaseCharging = feedback?.SettlementCharging ?? charging;
 						// The sum skips other storage's sources, whose +0 terms change no partial sum.
@@ -397,7 +422,7 @@ internal static partial class OfflineModel
 				if (production.Refinery) { Accumulate(result.ProductionUnits, production.Block, productionRate[i] * step); continue; }
 				production.Progress += productionRate[i] * step;
 				if (production.Progress < 1 - Epsilon) continue;
-				if (RecipeTransaction(profile, recipe, 1, true))
+				if (RecipeTransaction(profile, recipe, 1, true, steady.Assembled))
 				{
 					result.ProductionUnits[production.Block] = CollectionExtensions.GetValueOrDefault(result.ProductionUnits, production.Block) + 1;
 					var queued = production.Queue.First(q => q.Recipe == recipe.Id && q.Amount >= 1);
@@ -425,7 +450,8 @@ internal static partial class OfflineModel
 			singleFeedbackStep = false;
 			elapsed += step;
 			if (step != Math.Truncate(step) || elapsed + Epsilon >= cycleBoundary) cycles.Reset();
-			else elapsed += cycles.Advance(profile, result, elapsed, cycleBoundary);
+			else if (!steady.Unconfirmed) elapsed += cycles.Advance(profile, result, elapsed, cycleBoundary);
+			steady.Step(ref elapsed, step, choice, productionRate, maximum, sunEnd);
 		}
 		profile.SimulatedThrough = wakeFrame; // the cap is deliberately forfeited, never banked for a second wake
 		result.EnergyDelta = profile.Storage.Where(s => s.Kind is "Battery" or "Jump").Sum(s => s.Amount) - energy;
@@ -645,7 +671,7 @@ internal static partial class OfflineModel
 	private static bool CanMake(OfflineProfile p, OfflineRecipe recipe, decimal units) => recipe.UnitsPerFrame > 0
 		&& (p.Index?.CanMake(p, recipe, units) ?? RecipeTransaction(p, recipe, units, false));
 
-	internal static bool RecipeTransaction(OfflineProfile p, OfflineRecipe recipe, decimal units, bool apply)
+	internal static bool RecipeTransaction(OfflineProfile p, OfflineRecipe recipe, decimal units, bool apply, Dictionary<(int, string), decimal> applied = null)
 	{
 		var stock = new Dictionary<(int Inventory, string Item), decimal>();
 		var deltas = new Dictionary<(int Inventory, string Item), decimal>();
@@ -690,7 +716,12 @@ internal static partial class OfflineModel
 			}
 			if (left > 0) return false;
 		}
-		if (apply) foreach (var delta in deltas) Add(p.Inventories[delta.Key.Inventory], delta.Key.Item, delta.Value);
+		if (apply)
+			foreach (var delta in deltas)
+			{
+				Add(p.Inventories[delta.Key.Inventory], delta.Key.Item, delta.Value);
+				if (applied != null) Accumulate(applied, delta.Key, delta.Value);
+			}
 		return true;
 	}
 
@@ -737,17 +768,18 @@ internal static partial class OfflineModel
 			return (Volume(p, i) < p.Inventories[i].MaxVolume || volumeRate <= 0)
 				&& (Mass(p, i) < p.Inventories[i].MaxMass || massRate <= 0);
 		}
-		int chosen = material.Inventories.FirstOrDefault(Accepts, -1);
+		int chosen = (rate < 0 && p.Index != null ? p.Index.Holders(p, material) : material.Inventories).FirstOrDefault(Accepts, -1);
 		if (chosen < 0) throw new InvalidDataException("Resource flow has no inventory destination");
 		changes[(chosen, material.Item)] = CollectionExtensions.GetValueOrDefault(changes, (chosen, material.Item)) + rate;
 	}
 
-	private static void Transfer(OfflineProfile p, OfflineMaterial material, decimal amount)
+	private static void Transfer(OfflineProfile p, OfflineMaterial material, decimal amount, Dictionary<(int, string), decimal> applied = null)
 	{
 		foreach (int i in material.Inventories)
 		{
 			decimal delta = amount < 0 ? -Math.Min(-amount, Amount(p.Inventories[i], material.Item)) : Math.Min(amount, Free(p, i, material.Item));
 			Add(p.Inventories[i], material.Item, delta);
+			if (applied != null && delta != 0) Accumulate(applied, (i, material.Item), delta);
 			amount -= delta;
 			if (amount == 0) return;
 		}
@@ -773,7 +805,7 @@ internal static partial class OfflineModel
 		if (amount < -0.000001m) throw new InvalidDataException("Offline stock underflow");
 	}
 
-	private static bool UpdateZones(OfflineProfile p, double[] required, double[] input, OfflineResult result)
+	private static bool UpdateZones(OfflineProfile p, double[] required, double[] input, OfflineResult result, Dictionary<(int, string), decimal> applied)
 	{
 		bool changed = false;
 		foreach (var zone in p.Upkeep.Where(z => z.Enabled))
@@ -788,7 +820,7 @@ internal static partial class OfflineModel
 			{
 				if (Available(p, zone.Chips) >= zone.Chips.Amount)
 				{
-					Transfer(p, zone.Chips, -zone.Chips.Amount); zone.RemainingFrames = zone.PeriodFrames;
+					Transfer(p, zone.Chips, -zone.Chips.Amount, applied); zone.RemainingFrames = zone.PeriodFrames;
 					result.UpkeepConsumed[zone.Block] = CollectionExtensions.GetValueOrDefault(result.UpkeepConsumed, zone.Block) + zone.Chips.Amount;
 				}
 				else { zone.Enabled = false; zone.Exists = false; zone.RemainingFrames = 0; }

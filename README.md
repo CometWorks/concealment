@@ -111,7 +111,12 @@ elapsed compensation cap defaults to 72 hours (`OfflineCompensationMaxHours`);
 excess is forfeited through the actual reveal time. The calculation itself may take
 `OfflineCompensationMaxSeconds` (5 by default) when a base returns, in Cluster mode
 too: the base is not in the world until it is done. What it did not get to in that
-time is forfeited as well, and the server log names the group. Recording a base before
+time is forfeited as well, and the server log names the group. A base in steady operation
+is not calculated step by step: the calculation jumps ahead to the next change. When a
+fifth of the time is used up it also jumps where full batteries make the reactors' output
+uneven. Production stays exact there, but fuel is estimated: reactors are
+charged the energy they deliver plus 15%, and uranium the base refines itself counts as
+fuel. Recording a base before
 it goes offline runs on the game thread, so the server stands still meanwhile. It may
 take `OfflineRecordingMaxSeconds` (5 by default), in Cluster mode too, shared by all that
 go offline in the same frame, with at least 0.1 s for each. A Cluster unloads a base
@@ -319,7 +324,7 @@ patches, command validation, and config persistence. They do not launch the game
 Targeted accounting checks (build the server plugin first):
 
 ```sh
-DEDICATED64=/path/to/DedicatedServer64 dotnet run --project tests/accounting-clock/ClockChecks.csproj -c Release
+DEDICATED64=/path/to/DedicatedServer64 PLUGINSDK=/path/to/folder/of/PluginSdk.dll dotnet run --project tests/accounting-clock/ClockChecks.csproj -c Release
 python3 tests/accounting-recovery/run.py /absolute/path/to/new/probe-output
 python3 tests/accounting-mechanical/run.py /absolute/path/to/new/mechanical-output
 python3 tests/accounting-physics/run.py /absolute/path/to/new/physics-output

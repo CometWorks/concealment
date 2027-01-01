@@ -14,7 +14,7 @@ static class JsonBoundary
         AssemblyLoadContext.Default.Resolving += (_, name) =>
         {
             string game = Environment.GetEnvironmentVariable("DEDICATED64") ?? throw new Exception("Set DEDICATED64 to the private native DS references");
-            string path = Path.Combine(game, name.Name + ".dll");
+            string path = Path.Combine(name.Name == "PluginSdk" ? Environment.GetEnvironmentVariable("PLUGINSDK") ?? throw new Exception("Set PLUGINSDK to the folder of PluginSdk.dll") : game, name.Name + ".dll");
             return File.Exists(path) ? AssemblyLoadContext.Default.LoadFromAssemblyPath(path) : null;
         };
         var assembly = typeof(AccountingApi).Assembly;
@@ -24,6 +24,12 @@ static class JsonBoundary
         var host = assembly.GetType("Concealment.Accounting.Host")!;
         host.GetField("ClockMilliseconds", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, (Func<double>)(() => 3200));
         host.GetField("Setting", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, (Func<string, string>)(key => key == "offline.compensate" ? "true" : "72"));
+        // Starting a wake reads the session's sun rotation setting.
+        var sessionType = AssemblyLoadContext.Default.LoadFromAssemblyName(new("Sandbox.Game")).GetType("Sandbox.Game.World.MySession")!;
+        object session = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(sessionType);
+        var settings = sessionType.GetField("Settings")!;
+        settings.SetValue(session, Activator.CreateInstance(settings.FieldType));
+        sessionType.GetFields(BindingFlags.NonPublic | BindingFlags.Static).Single(x => x.FieldType == sessionType).SetValue(null, session); // the property's setter needs a running game
         typeof(AccountingApi).GetField("configured", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, true);
         var record = assembly.GetType("Shared.Concealment.StandaloneAccounting+Record")!;
         void Refuses(Action action, string why)

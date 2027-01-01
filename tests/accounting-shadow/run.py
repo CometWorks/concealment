@@ -33,6 +33,7 @@ for name in (
     "OfflineModel.cs",
     "OfflineModel.Cycles.cs",
     "OfflineModel.Index.cs",
+    "OfflineModel.Steady.cs",
 ):
     shutil.copy2(sources / name, out / name)
 (out / "Apply.cs").write_text(

@@ -159,6 +159,7 @@ internal sealed class OfflineResult
 	public long Group, FromFrame, CompensatedTo, Frames;
 	public int Events;
 	public bool Capped;
+	[JsonIgnore] internal bool OutOfTime; // Capped by the time limit (SE-3421)
 	public string Confidence, Skipped;
 	public string ClockMigration;
 	public string ClockDomain, ClockEpoch;

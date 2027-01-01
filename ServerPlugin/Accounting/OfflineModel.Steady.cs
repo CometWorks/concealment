@@ -56,6 +56,7 @@ internal static partial class OfflineModel
 			double[] sun = maximum.Where((_, i) => p.Sources[i].Curve is { Length: > 1 }).ToArray();
 			if (choices == null) { choices = choice; rates = rate; suns = sun; }
 			else if (!choices.AsSpan().SequenceEqual(choice) || !Near(rates, rate) || !Near(suns, sun)) changed = true;
+			if (start != null && elapsed - start.Elapsed > period + Close) changed = true; // StorageCycles skipped ahead within the period: it is no measure
 			if (changed && Unconfirmed) { Shorten(ref elapsed); return; }
 			if (start != null && elapsed - start.Elapsed < period - Close) return;
 			if (start == null && (!Estimates && Swings(p, false) || Short(p))) return;

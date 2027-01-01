@@ -198,6 +198,13 @@ for (int i = 0; i < 40; i++)
     double load = 1.5 + mix.NextDouble() * 2, capacity = new[] { 3.0, 6, 20 }[mix.Next(3)];
     Energy($"short mix {i}", Sunny(mix.NextDouble(), load, .5 + mix.NextDouble() * .7, true, 0, capacity * mix.NextDouble(), capacity, mix.NextDouble() * 3, mix.NextDouble() * 2, 800000), 10, true);
 }
+// The ore runs out, then the batteries get full and nothing moves: StorageCycles skips ahead within a period that is being measured.
+for (int i = 0; i < 12; i++)
+{
+    var idle = Sunny(.01, .9 + .01 * i, .6, true, 0, 2.7, 20, 6.4);
+    idle.Inventories[0].Stacks[0].Amount = 7300;
+    Energy($"out of ore {i}", idle, 20);
+}
 // The battery's timer is about to end when the estimates start.
 foreach (long frames in new[] { 3, 50, 99, 150 })
 {

@@ -16,6 +16,7 @@ out.mkdir(parents=True, exist_ok=False)
 )
 (out / "Subject.cs").write_text(
     "using System.Collections.Concurrent; using System.Globalization; using System.Security.Cryptography; using System.Text;\n"
+    "class OfflineProfile { public string ContentHash; public string[] Definitions; }\n"
     "static class Subject {\n" + s[a:b] + "}\n"
 )
 for name in ("Stubs.cs", "Checks.cs"):

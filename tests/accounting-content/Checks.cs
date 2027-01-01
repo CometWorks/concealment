@@ -45,7 +45,7 @@ MySector.SunProperties.BaseSunDirectionNormalized.X -= 0.1f;
 string sun = Subject.ContentHash(["d0", "d1", "d2"]);
 Check(sun != golden, "another sun direction gives another hash");
 Check(Subject.Mismatch(golden, sun, ["d0", "d1", "d2"]) == "content mismatch (mod list, sun or session settings)", "the mismatch names the settings: " + Subject.Mismatch(golden, sun, ["d0", "d1", "d2"]));
-Check(Subject.Mismatch(new string('A', 64), golden, ["d0"]).Contains("another version"), "a hash of the old format is told apart");
+Check(Subject.Mismatch("older", golden, ["d0"]).Contains("another version"), "a hash of an unknown format is told apart");
 MySector.SunProperties.BaseSunDirectionNormalized.X += 0.1f;
 
 // A new session (world reload) fingerprints the definitions again.
@@ -74,6 +74,36 @@ Check(Named("DisplayName_Block_Refinery", "asked", "earlier") == first, "another
 string other = Named("DisplayName_Block_Assembler");
 Check(other != first, "another text gives another hash");
 Check(Subject.Mismatch(first, other, ["named"]) == "content mismatch (block definitions: 1 differ, named)", "the mismatch names the definition: " + Subject.Mismatch(first, other, ["named"]));
+
+// SE-3157: the game writes a copy with the ending B5 next to a prefab's file once it has loaded it.
+string Files(string name, string text)
+{
+	string path = Path.Combine(modRoot, name);
+	if (text == null) File.Delete(path); else File.WriteAllText(path, text);
+	MySession.Static = new() { Mods = mods };
+	while (!Subject.ContentReady) Thread.Sleep(1);
+	return Subject.ContentHash(["d0"]);
+}
+string plain = Files("Prefab.sbc", "prefab");
+Check(Files("Prefab.sbcB5", "copy") == plain, "the game's copy of a prefab doesn't count");
+Check(Files("Prefab.sbcB5", null) == plain, "nor does its removal");
+string update = Files("Prefab.sbc", "changed");
+Check(update != plain, "a changed prefab gives another hash");
+Check(Subject.Mismatch(plain, update, ["d0"]) == "content mismatch (mod files)", "the mismatch names the mod files: " + Subject.Mismatch(plain, update, ["d0"]));
+Check(Files("AloneB5", "a mod's own file") != update, "a file of the mod that only ends like a copy counts");
+
+// Profiles stored before SE-3157 have a bare SHA-256. They are credited without the comparison, all others are compared.
+string now = Subject.ContentHash(["d0"]);
+bool Same(string hash, params string[] definitions) => Subject.SameContent(new() { ContentHash = hash, Definitions = definitions });
+string old = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData([1]));
+Check(Same(now, "d0"), "the same content is credited");
+Check(Same(old, "d0"), "a hash of the old format is credited");
+Check(!Same(plain, "d0"), "other content in the new format is not");
+Check(!Subject.OldHash(now) && !Subject.OldHash(Subject.ContentHash([])), "a hash taken now never counts as old, so the exception applies once");
+foreach (string bad in new[] { null, "", old[..63], old + "0", old.ToLowerInvariant(), old[..63] + "." }) Check(!Same(bad, "d0"), "not a hash of the old format: " + bad);
+bool gone = false;
+try { Same(old, "nope"); } catch (InvalidDataException) { gone = true; }
+Check(gone, "an old profile with a missing definition is not credited");
 
 bool missing = false;
 try { Subject.ContentHash(["nope"]); } catch (InvalidDataException) { missing = true; }

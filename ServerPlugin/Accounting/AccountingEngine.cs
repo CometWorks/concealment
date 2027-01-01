@@ -106,7 +106,7 @@ internal static partial class AccountingEngine
 				{
 					// Fingerprinting the definitions took up to 2 s per wake on the game thread. It only reads
 					// definitions and session settings, which do not change while the session runs.
-					try { Content[i] = Profiles[i].ContentHash == ContentHash(Profiles[i].Definitions); }
+					try { Content[i] = SameContent(Profiles[i]); }
 					catch (Exception e) { ContentFailures[i] = e; continue; }
 					long started = System.Diagnostics.Stopwatch.GetTimestamp();
 					try { Models[i] = Model(Profiles[i], Frame, paths[i], Content[i], Period, MaxFrames, MaxEvents, left / (Profiles.Length - i)); }
@@ -172,6 +172,8 @@ internal static partial class AccountingEngine
 			{
 				if (wake.Failures[i] != null) ExceptionDispatchInfo.Throw(wake.Failures[i]);
 				var (model, result) = wake.Models[i];
+				if (OldHash(profiles[i].ContentHash))
+					MyLog.Default?.WriteLineAndConsole("[ClusterPlugin] offline compensation group=" + profiles[i].Group + ": the profile has a content hash of the old format, credited without comparing it");
 				result.WakeClockGeneration = Host.Cluster ? wake.Authority.Generation : 0;
 				Commit(profiles[i], model, entities);
 				Results[profiles[i].Group] = result;
@@ -224,7 +226,7 @@ internal static partial class AccountingEngine
 	private static double SunPeriodFrames => MySession.Static.Settings.EnableSunRotation ? MySession.Static.Settings.SunRotationIntervalMinutes * 60000.0 / 16 : 0;
 
 	private static (OfflineProfile Model, OfflineResult Result) ModelWithPath(OfflineProfile profile, long wake, SunWorkPath path)
-		=> Model(profile, wake, path, profile.ContentHash == ContentHash(profile.Definitions), SunPeriodFrames, MaxFrames, MaxEvents, MaxSeconds);
+		=> Model(profile, wake, path, SameContent(profile), SunPeriodFrames, MaxFrames, MaxEvents, MaxSeconds);
 
 	// No session state: a wake runs its models on its worker thread.
 	private static (OfflineProfile Model, OfflineResult Result) Model(OfflineProfile profile, long wake, SunWorkPath path, bool content, double period, long maxFrames, int maxEvents, double maxSeconds)
@@ -249,7 +251,7 @@ internal static partial class AccountingEngine
 		return (JsonSerializer.Deserialize<OfflineProfile[]>(profiles, OfflineProfile.Json) ?? []).Select(p =>
 		{
 			OfflineModel.ValidateClock(p);
-			if (p.ContentHash != ContentHash(p.Definitions)) return new OfflineResult { Group = p.Group, Skipped = "content mismatch", Confidence = "Frozen" };
+			if (!SameContent(p)) return new OfflineResult { Group = p.Group, Skipped = "content mismatch", Confidence = "Frozen" };
 			long wake = checked(p.SimulatedThrough + (long)(hours * FramesPerAuthorityHour));
 			SunWorkPath path;
 			try
@@ -293,6 +295,10 @@ internal static partial class AccountingEngine
 		}
 	}
 
+	// The game saves a copy next to a prefab's file when it first loads the prefab (MyDefinitionManager.LoadWithProtobuffers),
+	// so a node that started again had other files than the rest (SE-3157). The file it was made from is hashed.
+	private static bool IsCache(string file) => file.EndsWith("B5", StringComparison.Ordinal) && File.Exists(file[..^2]);
+
 	private static string HashMods(string[] paths)
 	{
 		using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -302,6 +308,7 @@ internal static partial class AccountingEngine
 				: throw new FileNotFoundException("Mod content is unavailable", root);
 			foreach (string file in files)
 			{
+				if (IsCache(file)) continue;
 				hash.AppendData(Encoding.UTF8.GetBytes(File.Exists(root) ? Path.GetFileName(root) : Path.GetRelativePath(root, file).Replace('\\', '/')));
 				using var input = File.OpenRead(file);
 				hash.AppendData(SHA256.HashData(input));
@@ -352,6 +359,17 @@ internal static partial class AccountingEngine
 		}
 		return m_contentHashes[key] = mods[..16] + "." + settings[..16] + "." + Convert.ToHexString(SHA256.HashData(stream.ToArray())) + "." + codes;
 	}
+
+	/// <summary>Whether the profile was measured with the content this session has. Throws when one of its definitions is missing.</summary>
+	internal static bool SameContent(OfflineProfile profile)
+	{
+		string own = ContentHash(profile.Definitions);
+		return profile.ContentHash == own || OldHash(profile.ContentHash);
+	}
+
+	/// <summary>A hash stored before SE-3157, a bare SHA-256. It can't be compared with one of today, so its profile is credited
+	/// as it is. That happens once for a unit: every profile taken since has a hash of the new format.</summary>
+	internal static bool OldHash(string hash) => hash is { Length: 64 } && hash.All(char.IsAsciiHexDigitUpper);
 
 	/// <summary>Which parts of two content hashes of the same definitions differ, for the log.</summary>
 	internal static string Mismatch(string stored, string own, IEnumerable<string> definitions)

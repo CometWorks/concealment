@@ -17,6 +17,9 @@ namespace Concealment.Accounting
     {
         internal static readonly Dictionary<long, OfflineResult> Results = new();
         internal static readonly List<long> Committed = [];
+        static string ContentHash(string[] definitions) => "own";
+        static string Mismatch(string stored, string own, string[] definitions) => "content mismatch";
+        static bool OldHash(string hash) => false;
         static void ValidateBatteryModes(OfflineProfile profile, IDictionary<long, MyObjectBuilder_EntityBase> entities) { }
         static void Commit(OfflineProfile profile, OfflineProfile model, IDictionary<long, MyObjectBuilder_EntityBase> entities) => Committed.Add(profile.Group);
 

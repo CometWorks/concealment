@@ -357,6 +357,8 @@ inventories against the time limit. `bench HOURS SECONDS` after the directory pr
 the steps, their cost and the time credited.
 The content check runs the exact content hash methods on stub definitions. It fails when a
 repeated sweep fingerprints definitions by reflection again, or when the stored hash format changes.
+It also checks that the game's `B5` copies in the mod folders don't count, that a mismatch names what
+differs, and that only a hash stored in the format before this one is accepted without a comparison.
 
 `tests/` holds an in-game test suite. It starts a Magnetar server with this working copy
 of the plugin, joins it with two headless game clients and drives them through the

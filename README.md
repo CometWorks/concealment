@@ -319,7 +319,7 @@ patches, command validation, and config persistence. They do not launch the game
 Targeted accounting checks (build the server plugin first):
 
 ```sh
-DEDICATED64=/path/to/DedicatedServer64 dotnet run --project tests/accounting-clock/ClockChecks.csproj -c Release
+DEDICATED64=/path/to/DedicatedServer64 PLUGINSDK=/path/to/folder/of/PluginSdk.dll dotnet run --project tests/accounting-clock/ClockChecks.csproj -c Release
 python3 tests/accounting-recovery/run.py /absolute/path/to/new/probe-output
 python3 tests/accounting-mechanical/run.py /absolute/path/to/new/mechanical-output
 python3 tests/accounting-physics/run.py /absolute/path/to/new/physics-output

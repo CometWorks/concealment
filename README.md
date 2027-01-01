@@ -115,7 +115,7 @@ time is forfeited as well, and the server log names the group. A base in steady 
 is not calculated step by step: the calculation jumps ahead to the next change. When a
 fifth of the time is used up it also jumps where full batteries make the reactors' output
 uneven. Production stays exact there, but fuel is estimated: reactors are
-charged the energy they deliver plus 15%, other fuel, ice and gas get a margin of 3%,
+charged the energy they deliver plus 15%, stored fuel, ice and gas get a margin of 3%,
 and uranium the base refines itself counts as fuel. Recording a base before
 it goes offline runs on the game thread, so the server stands still meanwhile. It may
 take `OfflineRecordingMaxSeconds` (5 by default), in Cluster mode too, shared by all that

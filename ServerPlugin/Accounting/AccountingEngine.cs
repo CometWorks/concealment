@@ -43,6 +43,8 @@ internal static partial class AccountingEngine
 	// Cluster mode has no ConcealmentRuntime, so it comes from the plugin.
 	internal static double MaxSeconds => ServerPlugin.Plugin.Instance?.ConfigData?.OfflineCompensationMaxSeconds
 		?? Shared.Config.PluginConfig.DefaultOfflineCompensationMaxSeconds;
+	internal static double MaxCaptureSeconds => ServerPlugin.Plugin.Instance?.ConfigData?.OfflineRecordingMaxSeconds
+		?? Shared.Config.PluginConfig.DefaultOfflineRecordingMaxSeconds;
 
 	/// <summary>Runs once, at the shared recovery seam, before any entity is instantiated. The source
 	/// save is immutable: a failed wake re-reads it; an ordinary new-generation Final drops profiles.</summary>

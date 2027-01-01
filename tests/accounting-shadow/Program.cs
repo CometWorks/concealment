@@ -60,7 +60,8 @@ static class Program
         var good = Solar(20, [.5], [.025], cluster: true);
         HashSet<long>[] members = [[10], [20]];
         AccountingEngine.Wake Wake(Func<OfflineProfile, Exception> transient) => AccountingEngine.Wake.Run([RoundTrip(bad), RoundTrip(good)], transient);
-        AccountingEngine.Apply(entities, Wake(_ => null), members);
+        int credited = AccountingEngine.Apply(entities, Wake(_ => null), members);
+        Check(credited == 1, "the host learns how many groups were credited (SE-3156)");
         Check(AccountingEngine.Results[10].Skipped == "Invalid solar shadow allowance" && AccountingEngine.Results[10].Confidence == "Frozen", "bad group skipped and frozen");
         Check(AccountingEngine.Committed.SequenceEqual([20L]) && AccountingEngine.Results[20].Skipped == null, "good group still compensated");
         Check(MyLog.Default.Lines.Count(l => l.Contains("skipped group=10")) == 1, "bad group logged once per load");

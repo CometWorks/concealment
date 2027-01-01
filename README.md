@@ -364,6 +364,7 @@ The content check runs the exact content hash methods on stub definitions. It fa
 repeated sweep fingerprints definitions by reflection again, or when the stored hash format changes.
 It also checks that the game's `B5` copies in the mod folders don't count, that a mismatch names what
 differs, and that only a hash stored in the format before this one is accepted without a comparison.
+A base that loads while the mod files are still being hashed waits for that, 60 s at most.
 
 `tests/` holds an in-game test suite. It starts a Magnetar server with this working copy
 of the plugin, joins it with two headless game clients and drives them through the

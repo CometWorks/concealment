@@ -8,6 +8,10 @@ source = Path(sys.argv[2]) if len(sys.argv) > 2 else root / "ServerPlugin/Accoun
 s = source.read_text()
 a = s.index("\tprivate static MySession m_contentSession;")
 b = s.index("\tinternal static IEnumerable<MyObjectBuilder_Inventory> Inventories(", a)
+# The checks can hold the hash of the mod files back.
+start = "\t\tusing var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);\n"
+assert s[a:b].count(start) == 1
+production = s[a:b].replace(start, "\t\tHold?.Wait();\n" + start)
 out = Path(sys.argv[1]).resolve()
 out.mkdir(parents=True, exist_ok=False)
 (out / "Check.csproj").write_text(
@@ -17,7 +21,7 @@ out.mkdir(parents=True, exist_ok=False)
 (out / "Subject.cs").write_text(
     "using System.Collections.Concurrent; using System.Globalization; using System.Security.Cryptography; using System.Text;\n"
     "class OfflineProfile { public string ContentHash; public string[] Definitions; }\n"
-    "static class Subject {\n" + s[a:b] + "}\n"
+    "static class Subject {\n\tinternal static ManualResetEventSlim Hold;\n" + production + "}\n"
 )
 for name in ("Stubs.cs", "Checks.cs"):
     (out / name).write_bytes((Path(__file__).parent / name).read_bytes())

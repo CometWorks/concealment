@@ -39,6 +39,9 @@ internal sealed class ConveyorGraph<T> where T : class
 	internal IReadOnlyList<T> Blocks => blocks;
 	internal int Number(T block) => numbers[block];
 
+	/// <summary>Whether a search found this block. The game's own lists can still name a block that was just removed.</summary>
+	internal bool Found(BitArray found, T block) => numbers.TryGetValue(block, out int number) && found[number];
+
 	/// <summary>For each block the lowest id among the blocks that it reaches, itself included, by <see cref="Number"/>. Goes
 	/// backwards from the lowest id up: whatever reaches a block and has no id yet gets that block's id, so every line is
 	/// followed once.</summary>

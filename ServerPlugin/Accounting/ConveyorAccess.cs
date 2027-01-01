@@ -52,7 +52,7 @@ internal sealed class ConveyorAccess(MyCubeBlock[] blocks, Action inTime)
 			reached[key] = found = push ? Graph.Receivers(block.ConveyorEndpoint, large, MyGridConveyorSystem.IsAccessAllowed)
 				: Graph.Senders(block.ConveyorEndpoint, large, MyGridConveyorSystem.IsAccessAllowed);
 		}
-		return found[Graph.Number(remote.ConveyorEndpoint)];
+		return Graph.Found(found, remote.ConveyorEndpoint);
 	}
 
 	/// <summary>As MyConveyorLine.GetOtherVertex, and says whether large items fit.</summary>

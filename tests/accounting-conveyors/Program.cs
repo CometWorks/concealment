@@ -75,6 +75,8 @@ var kept = Enumerable.Range(0, 100).Select(i => big.Senders(all[i], false, _ => 
 Console.WriteLine($"100 searches in {clock.Elapsed.TotalMilliseconds:F0} ms, {(GC.GetAllocatedBytesForCurrentThread() - memory) / 100} bytes each while searching");
 Check(kept.Sum(k => (k.Length + 7) / 8) < 1000000, "100 results take less than 1 MB");
 
+Check(big.Found(kept[0], all[1]) && !big.Found(kept[0], new Node(1)), "a block that was just removed is not found");
+
 int left = 1000;
 try
 {

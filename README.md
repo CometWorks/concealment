@@ -300,8 +300,8 @@ Set `Pulsar` to deploy the client build into its `Legacy/Local/Concealment` or
 `Interim/Local/Concealment` folder. Both deployment paths include the license and
 notices. `Pulsar` and `MagnetarData` are empty by default, so builds deploy nothing.
 
-`Concealment.xml` retains the existing MagnetarHub identity. `ConcealmentClient.xml`
-is the separate Pulsar descriptor; publishing to PluginHub is a separate step.
+`Concealment.xml` retains the existing Magnetar Hub identity. `ConcealmentClient.xml`
+is the separate Pulsar descriptor; publishing to Pulsar Hub is a separate step.
 
 ## Tests
 

@@ -154,20 +154,21 @@ foreach (double sun in new[] { 0, .25, .5, .75 }) foreach (double hours in new[]
 foreach (double sun in new[] { .25, .5 }) Compare($"a large battery, sun from {sun}", Sunny(sun, 1, .15, true), 1, true);
 
 // Fuel against the energy delivered: the full calculation charges a reactor its output of one instant, up to half off here.
-void Energy(string name, OfflineProfile p, double hours)
+void Energy(string name, OfflineProfile p, double hours, bool shortage = false)
 {
-    var plain = Copy(p); double fuel = Totals(p)[Fuel]; long frames = (long)(hours * Hour);
+    var plain = Copy(p); var start = Copy(p); double fuel = Totals(p)[Fuel]; long frames = (long)(hours * Hour);
     var r = OfflineModel.Simulate(p, frames, frames, 1000000, double.PositiveInfinity, 0); var s = StepModel.Simulate(plain, frames, frames, 1000000);
     double Reactors(OfflineResult x) => x.ProducerEnergyMWh.GetValueOrDefault(60) + x.ProducerEnergyMWh.GetValueOrDefault(61);
     double energy = Reactors(r), full = Reactors(s), used = fuel - Totals(p)[Fuel];
     Check(energy >= .97 * full - .05 && energy <= 1.04 * full + .05, $"{name}: reactors delivered {energy:F2} MWh instead of {full:F2}");
     // Until the first common settlement a reactor is charged the native way.
-    Check(used >= 1.1 * energy - .1 && used <= 1.2 * energy + .1, $"{name}: {used:F2} uranium for {energy:F2} MWh");
+    Check(used >= (shortage ? .99 : 1.1) * energy - .1 && used <= 1.2 * energy + .1, $"{name}: {used:F2} uranium for {energy:F2} MWh");
     double charge = p.Storage.Sum(x => x.Amount), expected = plain.Storage.Sum(x => x.Amount);
     Check(charge <= expected + .05 && charge >= .95 * expected - .05, $"{name}: batteries {charge:F2} instead of {expected:F2}");
     var a = Totals(p); var b = Totals(plain);
-    foreach (string item in b.Keys.Where(k => k != Fuel)) Check(Math.Abs(a.GetValueOrDefault(item) - b[item]) <= 2, $"{name}: {item} {a.GetValueOrDefault(item)} instead of {b[item]}");
-    Check(!r.Capped && r.Events * 2 < s.Events, $"{name}: {r.Events} steps instead of {s.Events}");
+    var before = Totals(start);
+    foreach (string item in b.Keys.Where(k => k != Fuel)) Check(Math.Abs(a.GetValueOrDefault(item) - b[item]) <= 2 + (shortage ? .02 * Math.Abs(b[item] - before.GetValueOrDefault(item)) : 0), $"{name}: {item} {a.GetValueOrDefault(item)} instead of {b[item]}");
+    if (!shortage) Check(!r.Capped && r.Events * 2 < s.Events, $"{name}: {r.Events} steps instead of {s.Events}");
 }
 // A battery fills up, a safe zone runs out of chips: the reactors deliver much less afterwards.
 Energy("a battery of 8 MWh fills up", Sunny(0, 1, 15, true, 0, 5, 8, 0), 10);
@@ -180,6 +181,22 @@ for (int i = 0; i < 60; i++)
     double load = mix.NextDouble() * 3 + .2, solar = mix.Next(3) == 0 ? 0 : mix.NextDouble() * 8, capacity = new[] { 3.0, 6, 20, 60 }[mix.Next(4)], amount = capacity * mix.NextDouble();
     double reactor = new[] { 2.0, 5, 15 }[mix.Next(3)], zone = mix.Next(4) == 0 ? mix.NextDouble() * 2 : 0; int zoneFrames = mix.Next(1000, 200000); double sun = mix.NextDouble();
     Energy($"mix {i}", Sunny(sun, load, reactor, true, 0, amount, capacity, solar, zone, zoneFrames), 5);
+}
+// Sun and weak reactors that can't always carry the load: the full batteries drain, at first hardly visibly.
+Energy("weak reactors, 6 MWh", Sunny(.3, .94, .6, true, 0, 6, 6, 1.73), 20);
+Energy("weak reactors, 6 MWh, more sun", Sunny(.3, .66, .6, true, 0, 5.6, 6, 4.71), 20);
+Energy("weak reactors, 20 MWh", Sunny(.3, 2.11, 1, true, 0, 19.8, 20, 4.43), 20);
+Energy("weak reactors, 60 MWh", Sunny(.3, 2.14, 1, true, 0, 52.4, 60, 7.73), 20);
+for (int i = 0; i < 40; i++)
+{
+    double load = mix.NextDouble() * 2 + .2, solar = 1 + mix.NextDouble() * 7, capacity = new[] { 6.0, 20, 60 }[mix.Next(3)], amount = capacity * (.5 + mix.NextDouble() / 2);
+    Energy($"weak mix {i}", Sunny(mix.NextDouble(), load, .4 + mix.NextDouble() * 1.2, true, 0, amount, capacity, solar), 5);
+}
+// Short of power for hours: what the reactors can't deliver must not appear, and the estimates end when a battery gets empty.
+for (int i = 0; i < 40; i++)
+{
+    double load = 1.5 + mix.NextDouble() * 2, capacity = new[] { 3.0, 6, 20 }[mix.Next(3)];
+    Energy($"short mix {i}", Sunny(mix.NextDouble(), load, .5 + mix.NextDouble() * .7, true, 0, capacity * mix.NextDouble(), capacity, mix.NextDouble() * 3, mix.NextDouble() * 2, 800000), 10, true);
 }
 // The battery's timer is about to end when the estimates start.
 foreach (long frames in new[] { 3, 50, 99, 150 })

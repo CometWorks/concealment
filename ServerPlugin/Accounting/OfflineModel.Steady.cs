@@ -45,7 +45,7 @@ internal static partial class OfflineModel
 			return double.IsNaN(paid) ? sampled : 216000 * (energy - paid) * (1 + ReactorMargin);
 		}
 
-		private Snapshot Take(double elapsed) => new(p, result, elapsed, charged);
+		private Snapshot Take(double elapsed) => new(p, result, elapsed, charged, Estimates);
 
 		/// <summary>The frames until the running period ends: a step ends there.</summary>
 		internal double Left(double elapsed) => start == null ? double.PositiveInfinity : Math.Max(Close, start.Elapsed + period - elapsed);
@@ -58,7 +58,7 @@ internal static partial class OfflineModel
 			else if (!choices.AsSpan().SequenceEqual(choice) || !Near(rates, rate) || !Near(suns, sun)) changed = true;
 			if (changed && Unconfirmed) { Shorten(ref elapsed); return; }
 			if (start != null && elapsed - start.Elapsed < period - Close) return;
-			if (start == null && !Estimates && Swings(p)) return;
+			if (start == null && (!Estimates && Swings(p, false) || Short(p))) return;
 			if (start == null && step * 2 > Period()) { Drop(ref elapsed); return; } // too few steps to save any
 			var now = Take(elapsed);
 			var latest = start == null || changed ? null : Change.Between(start, now, assembled, settled, p);
@@ -69,18 +69,21 @@ internal static partial class OfflineModel
 			}
 			if (elapsed > badFrom) badFrom = double.PositiveInfinity;
 			var (kept, speed, light) = (choices, rates, suns);
+			double length = period;
 			Begin(now);
-			if (latest == null) return;
+			if (latest == null || length != period) return; // the next period may be shorter, like when a battery gets full
 			if (latest.Swings)
 			{
 				if (!latest.Even) return;
 				double[] state = State(speed, light);
-				if (recent == null || !Near(recent, state)) { recent = state; settledFrom = elapsed + SettlingFrames; counts = false; }
+				// Only batteries that are nearly full make the output uneven.
+				bool even = p.Storage.All(s => Band(s) <= 0 || Charges(s));
+				if (recent == null || !Near(recent, state)) { recent = state; settledFrom = elapsed + (even ? 0 : SettlingFrames); counts = false; }
 				double held = p.Storage.Where(s => s.Kind == "Battery" && !Charges(s)).Sum(s => s.Amount);
 				counts |= elapsed >= settledFrom && held <= charge + Close;
 				charge = held;
 				var mean = means.Find(m => m.SamePower(latest, state));
-				if (mean == null || mean.Periods * period < MeanFrames)
+				if (mean == null || mean.Periods * period < (even ? EvenFrames : MeanFrames))
 				{
 					if (!counts) return;
 					if (mean != null) mean.Include(latest);
@@ -89,7 +92,7 @@ internal static partial class OfflineModel
 						if (means.Count == MostMeans) means.RemoveAt(0);
 						means.Add(mean = latest.Total(state));
 					}
-					if (mean.Periods * period < MeanFrames) return;
+					if (mean.Periods * period < (even ? EvenFrames : MeanFrames)) return;
 				}
 				latest = latest.WithMean(mean, p);
 			}
@@ -109,7 +112,7 @@ internal static partial class OfflineModel
 
 		private void Begin(Snapshot now)
 		{
-			period = Period(); start = period > 0 && (Estimates || !now.Swings) ? now : null;
+			period = Period(); start = period > 0 && (Estimates || !now.Swings) && !Short(p) ? now : null;
 			choices = null; changed = false; assembled.Clear(); settled.Clear();
 		}
 
@@ -152,7 +155,7 @@ internal static partial class OfflineModel
 		private static double Band(OfflineStorage s) => s.Kind == "Battery" && s.Mode != 2 ? s.MaxInput / 2160 : 0;
 		internal const double SettleFrames = 3600; // while estimating, the reactors settle together
 		private const double SettlingFrames = 1200; // charging tapers off after a change, the longer the weaker the reactors: that would spoil the new mean
-		private const double MeanFrames = 3600, Margin = 0.03, ReactorMargin = 0.15;
+		private const double EvenFrames = 600, MeanFrames = 3600, Margin = 0.03, ReactorMargin = 0.15;
 		private static bool Charges(OfflineStorage s) => s.Kind == "Battery" && s.Capacity - s.Amount > 4 * Band(s);
 		/// <summary>What the output of reactors and engines depends on: each state has its own mean. A battery counts as charging
 		/// only well below its full charge: a full one that dips and recharges is one state, and the mean needs both halves.</summary>
@@ -160,14 +163,20 @@ internal static partial class OfflineModel
 			.. p.Storage.Select(s => Charges(s) ? 1.0 : 0),
 			.. p.Upkeep.Select(z => z.Enabled && z.Exists && z.ActivationRemainingFrames <= Epsilon ? 1.0 : 0),
 			.. p.Production.Select(x => x.Enabled && x.Queue.Count > 0 ? 1.0 : 0)];
-		private static bool Swings(OfflineProfile p) => p.Storage.Any(s => Rests(s, s.Amount));
+		/// <summary>Whether the output is uneven, so that fuel, gas and energy count at their mean. While estimating that also goes
+		/// for batteries which only charge or drain.</summary>
+		private static bool Swings(OfflineProfile p, bool estimates) => p.Storage.Any(s => Rests(s, s.Amount))
+			|| estimates && p.Storage.Any(s => Band(s) > 0);
+		/// <summary>A battery is nearly empty. Short of power it switches the machines on and off each frame, and a step
+		/// that ends with a period would give them a moment more. Nothing is steady then, so nothing is measured.</summary>
+		private static bool Short(OfflineProfile p) => p.Storage.Any(s => s.Enabled && Band(s) > 0 && s.Amount <= 4 * Band(s));
 		private static bool Settles(OfflineSource s) => s.FuelTickFrames > 0 && s.Fuel.Count > 0;
 
 		private double Period()
 		{
 			double all = 1; bool any = false;
 			var timers = p.Storage.Where(Ticks).Select(s => s.TickFrames);
-			if (!Swings(p)) timers = timers.Concat(p.Sources.Where(Settles).Select(s => Estimates ? SettleFrames : s.FuelTickFrames));
+			if (!Swings(p, Estimates)) timers = timers.Concat(p.Sources.Where(Settles).Select(s => Estimates ? SettleFrames : s.FuelTickFrames));
 			foreach (double ticks in timers.Distinct())
 			{
 				any = true;
@@ -229,7 +238,7 @@ internal static partial class OfflineModel
 					all = all, stocks = stocks, Swings = swings, fuels = fuels,
 					burnt = burnt,
 					ends = b.Ends, Even = a.Ends.AsSpan().SequenceEqual(b.Ends),
-					stores = b.Linear.Select((v, i) => i < p.Storage.Count && Rests(p.Storage[i], v) && Rests(p.Storage[i], a.Linear[i]) ? 0 : v - a.Linear[i]).ToArray(),
+					stores = b.Linear.Select((v, i) => v - a.Linear[i]).ToArray(),
 					sums = b.Sums.Select((sum, i) => sum.Where(x => i != Snapshot.Units || !assemblers.Contains(x.Key))
 						.ToDictionary(x => x.Key, x => x.Value - CollectionExtensions.GetValueOrDefault(a.Sums[i], x.Key))).ToArray(),
 					fuel = b.Fuel.ToDictionary(x => x.Key, x => x.Value - CollectionExtensions.GetValueOrDefault(a.Fuel, x.Key)),
@@ -264,7 +273,11 @@ internal static partial class OfflineModel
 			{
 				var change = (Change)MemberwiseClone(); double count = total.Periods;
 				double Safe(double v) => v / count * (v > 0 ? 1 - Margin : 1 + Margin);
-				change.stores = total.stores.Select((v, i) => i >= p.Storage.Count ? stores[i] : Rests(p.Storage[i], p.Storage[i].Amount) ? 0 : Safe(v)).ToArray();
+				// A full battery stands still, unless sun and reactors can't carry the load: then it drains, slowly at first.
+				// With none of them full they drain evenly: no margin, or they would run out too early.
+				bool uneven = p.Storage.Any(x => Rests(x, x.Amount));
+				change.stores = total.stores.Select((v, i) => i >= p.Storage.Count ? stores[i] : Rests(p.Storage[i], p.Storage[i].Amount) && v > -Band(p.Storage[i]) / 12 ? 0
+					: p.Storage[i].Kind == "Battery" && !uneven ? v / count : Safe(v)).ToArray();
 				change.burnt = total.burnt.Select(x => (x.Source, x.Energy / count)).ToArray();
 				change.sums = total.sums.Select((sum, i) => i == Snapshot.Units ? sums[i] : sum.ToDictionary(x => x.Key, x => x.Value / count)).ToArray();
 				change.stocks = stocks.Where(x => !fuels.Contains(x.Key.Item)).Concat(total.stocks.Where(x => fuels.Contains(x.Key.Item))
@@ -311,7 +324,8 @@ internal static partial class OfflineModel
 				}
 				for (int i = 0; i < stores.Length; i++)
 				{
-					Until(now.Linear[i], -stores[i]);
+					Until(i < p.Storage.Count && Rests(p.Storage[i], now.Linear[i]) ? now.Linear[i] - p.Storage[i].Capacity + Band(p.Storage[i])
+						: i < p.Storage.Count ? now.Linear[i] - 4 * Band(p.Storage[i]) : now.Linear[i], -stores[i]);
 					if (i < p.Storage.Count) Until(p.Storage[i].Capacity - Band(p.Storage[i]) - now.Linear[i], stores[i]);
 				}
 				for (int i = 0; i < choice.Length; i++)
@@ -412,9 +426,9 @@ internal static partial class OfflineModel
 			private readonly Dictionary<long, decimal> upkeep;
 			private readonly double resourceFrame;
 
-			internal Snapshot(OfflineProfile p, OfflineResult result, double elapsed, double[] charged)
+			internal Snapshot(OfflineProfile p, OfflineResult result, double elapsed, double[] charged, bool estimates)
 			{
-				Elapsed = elapsed; Swings = SteadyJump.Swings(p); this.charged = [.. charged];
+				Elapsed = elapsed; Swings = SteadyJump.Swings(p, estimates); this.charged = [.. charged];
 				for (int i = 0; i < p.Inventories.Count; i++)
 					foreach (var stack in p.Inventories[i].Stacks) Accumulate(Stocks, (i, stack.Item), stack.Amount);
 				stacks = p.Inventories.Select(i => i.Stacks.Select(s => s.Amount).ToArray()).ToArray();

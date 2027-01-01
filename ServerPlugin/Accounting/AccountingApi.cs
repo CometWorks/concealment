@@ -100,12 +100,12 @@ public static class AccountingApi
         }
         return profiles == null ? null : JsonSerializer.SerializeToUtf8Bytes(profiles, OfflineProfile.Json);
     }
-    public static void Apply(IDictionary<long, MyObjectBuilder_EntityBase> entities, byte[][] sections, long[][] covers)
+    public static int Apply(IDictionary<long, MyObjectBuilder_EntityBase> entities, byte[][] sections, long[][] covers)
     {
         RequireHost();
         if (sections.Length != covers.Length) throw new InvalidDataException("Profile cover count mismatch");
         var profiles = sections.SelectMany((section, i) => Read(section).Select(p => (p, covers[i].ToHashSet())));
-        AccountingEngine.Apply(entities, profiles);
+        return AccountingEngine.Apply(entities, profiles);
     }
     /// <summary>SE-1096: starts a wake's models on a worker thread (see AccountingEngine.Wake). Game thread; null when
     /// there is nothing to compensate. Poll <see cref="WakeReady"/>, then commit with <see cref="ApplyWake"/>.</summary>
@@ -119,8 +119,9 @@ public static class AccountingApi
         return wake;
     }
     public static bool WakeReady(object wake) => ((AccountingEngine.Wake)wake).Ready;
-    /// <summary><see cref="Apply"/> with the models of a ready <see cref="BeginApply"/> wake of the same sections.</summary>
-    public static void ApplyWake(IDictionary<long, MyObjectBuilder_EntityBase> entities, byte[][] sections, long[][] covers, object wake)
+    /// <summary><see cref="Apply"/> with the models of a ready <see cref="BeginApply"/> wake of the same sections.
+    /// Both return how many groups were credited; the log names the others and why.</summary>
+    public static int ApplyWake(IDictionary<long, MyObjectBuilder_EntityBase> entities, byte[][] sections, long[][] covers, object wake)
     {
         RequireHost();
         if (sections.Length != covers.Length) throw new InvalidDataException("Profile cover count mismatch");
@@ -128,11 +129,10 @@ public static class AccountingApi
         if (!prepared.Ready || !prepared.Matches(sections))
         {
             // Another save was read than the wake modeled: wake it here, the slow way.
-            Apply(entities, sections, covers);
-            return;
+            return Apply(entities, sections, covers);
         }
         var members = covers.Select(c => c.ToHashSet()).ToArray();
-        AccountingEngine.Apply(entities, prepared, prepared.Section.Select(i => members[i]).ToArray());
+        return AccountingEngine.Apply(entities, prepared, prepared.Section.Select(i => members[i]).ToArray());
     }
     internal static OfflineProfile[] Read(byte[] profiles) => profiles == null ? []
         : JsonSerializer.Deserialize<OfflineProfile[]>(profiles, OfflineProfile.Json) ?? throw new InvalidDataException("Missing profiles");

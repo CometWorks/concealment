@@ -14,7 +14,18 @@ MySession.Static.Mods.Add(new() { PublishedFileId = 1, Name = "Mod" });
 for (int i = 0; i < Kinds; i++) MyDefinitionManager.Static.Definitions["d" + i] = new TestDefinition();
 string[] all = Enumerable.Range(0, Kinds).Select(i => "d" + i).ToArray();
 
-while (!Subject.ContentReady) Thread.Sleep(1);
+// SE-3156: a base that loads while the mod files are still being hashed gets its credit.
+Subject.Hold = new ManualResetEventSlim();
+Check(!Subject.ContentReady, "the hash is still being prepared");
+bool refused = false;
+try { Subject.ContentHash(["d0"]); } catch (InvalidOperationException) { refused = true; }
+Check(refused, "without the wait the hash is refused");
+var patience = Stopwatch.StartNew();
+Subject.AwaitContent(TimeSpan.FromMilliseconds(200));
+Check(patience.ElapsedMilliseconds is >= 150 and < 5000 && !Subject.ContentReady, "the wait has a limit");
+_ = Task.Run(() => { Thread.Sleep(200); Subject.Hold.Set(); });
+Subject.AwaitContent(TimeSpan.FromSeconds(60));
+Check(Subject.ContentReady, "the wait ends with the hash");
 string golden = Subject.ContentHash(["d2", "d0", "d1"]);
 Console.WriteLine("hash(d0,d1,d2) = " + golden);
 Check(golden == Golden, "content hash format changed, stored profiles would all read as content mismatch");

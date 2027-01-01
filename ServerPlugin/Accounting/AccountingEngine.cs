@@ -48,15 +48,15 @@ internal static partial class AccountingEngine
 
 	/// <summary>Runs once, at the shared recovery seam, before any entity is instantiated. The source
 	/// save is immutable: a failed wake re-reads it; an ordinary new-generation Final drops profiles.</summary>
-	internal static void Apply(IDictionary<long, MyObjectBuilder_EntityBase> entities,
+	internal static int Apply(IDictionary<long, MyObjectBuilder_EntityBase> entities,
 		IEnumerable<(OfflineProfile Profile, HashSet<long> Members)> profiles)
 	{
-		if (!HostSettings.GetBool("offline.compensate")) return;
+		if (!HostSettings.GetBool("offline.compensate")) return 0;
 		var entries = profiles.ToArray();
-		if (entries.Length == 0) return;
+		if (entries.Length == 0) return 0;
 		var wake = BeginWake(entries.Select(e => e.Profile).ToArray(), null, null);
 		wake.Run();
-		Apply(entities, wake, entries.Select(e => e.Members).ToArray());
+		return Apply(entities, wake, entries.Select(e => e.Members).ToArray());
 	}
 
 	/// <summary>SE-1096: the models of one wake. A group offline for 14 hours needed 150,000 model events, and on the
@@ -118,7 +118,13 @@ internal static partial class AccountingEngine
 			finally { m_ready = true; }
 		}
 
-		internal void Start() => new System.Threading.Thread(Run) { IsBackground = true, Name = "OfflineWake", Priority = System.Threading.ThreadPriority.BelowNormal }.Start();
+		// Right after a node's start the mod files are still being hashed. Only this thread waits for that.
+		internal void Start() => new System.Threading.Thread(() =>
+		{
+			try { AwaitContent(ContentPatience); }
+			catch (Exception) { } // Run reports it for each group
+			Run();
+		}) { IsBackground = true, Name = "OfflineWake", Priority = System.Threading.ThreadPriority.BelowNormal }.Start();
 
 		internal bool Matches(byte[][] sections) => Sections != null && sections.Length == Sections.Length
 			&& sections.Zip(Sections).All(x => x.First.AsSpan().SequenceEqual(x.Second));
@@ -140,8 +146,9 @@ internal static partial class AccountingEngine
 		};
 	}
 
-	/// <summary>Game thread, once the wake is <see cref="Wake.Ready"/>. <paramref name="members"/> is each profile's recovery cover.</summary>
-	internal static void Apply(IDictionary<long, MyObjectBuilder_EntityBase> entities, Wake wake, HashSet<long>[] members)
+	/// <summary>Game thread, once the wake is <see cref="Wake.Ready"/>. <paramref name="members"/> is each profile's recovery cover.
+	/// Returns how many groups were credited.</summary>
+	internal static int Apply(IDictionary<long, MyObjectBuilder_EntityBase> entities, Wake wake, HashSet<long>[] members)
 	{
 		var profiles = wake.Profiles;
 		foreach (var profile in profiles) ValidateBatteryModes(profile, entities);
@@ -166,6 +173,7 @@ internal static partial class AccountingEngine
 		foreach (int i in admitted)
 			if (profiles[i].Schema == OfflineProfile.ClusterSchema && wake.Failures[i] is { } failure and not InvalidDataException)
 				ExceptionDispatchInfo.Throw(failure);
+		int credited = 0;
 		foreach (int i in admitted)
 		{
 			try
@@ -176,6 +184,7 @@ internal static partial class AccountingEngine
 					MyLog.Default?.WriteLineAndConsole("[ClusterPlugin] offline compensation group=" + profiles[i].Group + ": the profile has a content hash of the old format, credited without comparing it");
 				result.WakeClockGeneration = Host.Cluster ? wake.Authority.Generation : 0;
 				Commit(profiles[i], model, entities);
+				credited++;
 				Results[profiles[i].Group] = result;
 				MyLog.Default?.WriteLineAndConsole("[ClusterPlugin] offline compensation " + JsonSerializer.Serialize(result, OfflineProfile.Json));
 			}
@@ -185,6 +194,7 @@ internal static partial class AccountingEngine
 			}
 		}
 		LogWake(wake);
+		return credited;
 	}
 
 	// SE-1096: what a slow wake spent its worker thread on, readable from the node log.
@@ -271,9 +281,18 @@ internal static partial class AccountingEngine
 
 	private static MySession m_contentSession;
 	private static Task<string> m_modContent;
-	internal static bool ContentReady
+	private static readonly object m_contentLock = new();
+	internal static readonly TimeSpan ContentPatience = TimeSpan.FromSeconds(60);
+	internal static bool ContentReady => ModContent().IsCompleted;
+
+	/// <summary>Not on the game thread: waits until the mod files are hashed, or for <paramref name="patience"/>. A failed
+	/// hash doesn't throw here, <see cref="ContentHash"/> reports it for each group.</summary>
+	internal static void AwaitContent(TimeSpan patience) => Task.WaitAny(new Task[] { ModContent() }, patience);
+
+	/// <summary>The hash of the session's mod files; the first call of a session starts it.</summary>
+	private static Task<string> ModContent()
 	{
-		get
+		lock (m_contentLock)
 		{
 			if (!ReferenceEquals(m_contentSession, MySession.Static) || m_modContent == null)
 			{
@@ -291,7 +310,7 @@ internal static partial class AccountingEngine
 					}
 				});
 			}
-			return m_modContent.IsCompleted;
+			return m_modContent;
 		}
 	}
 
@@ -328,8 +347,9 @@ internal static partial class AccountingEngine
 		using var stream = new MemoryStream();
 		void Write(byte[] bytes) { stream.Write(BitConverter.GetBytes(bytes.Length)); stream.Write(bytes); }
 		void Append(string text) => Write(Encoding.UTF8.GetBytes(text ?? string.Empty));
-		if (!ContentReady) throw new InvalidOperationException("Mod content hash is still being prepared");
-		string mods = m_modContent.GetAwaiter().GetResult();
+		var content = ModContent();
+		if (!content.IsCompleted) throw new InvalidOperationException("Mod content hash is still being prepared");
+		string mods = content.GetAwaiter().GetResult();
 		Append(MyFinalBuildConstants.APP_VERSION_STRING.ToString());
 		// The world save keeps the direction as two angles, so its last digits can change with every save and load
 		// (SE-2849). The rotation axis follows from the direction.

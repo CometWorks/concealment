@@ -329,6 +329,8 @@ internal static partial class AccountingEngine
 		if (!Host.CanObserve()) return;
 		EnsureProfilingSession();
 		if (MySession.Static?.Ready != true) return;
+		// Starts the hash of the mod files before the first base that needs it loads or parks (SE-3156).
+		_ = ContentReady;
 		long frame = Frame;
 		if (frame - m_lastObservationAdmissionFrame < 100) return;
 		m_lastObservationAdmissionFrame = frame;

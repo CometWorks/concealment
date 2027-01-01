@@ -39,7 +39,7 @@ for name in (
 (out / "Apply.cs").write_text(
     "using System.Runtime.ExceptionServices;\nusing System.Text.Json;\nnamespace Concealment.Accounting;\ninternal static partial class AccountingEngine\n{\n"
     + method(
-        "internal static void Apply(IDictionary<long, MyObjectBuilder_EntityBase> entities, Wake wake"
+        "internal static int Apply(IDictionary<long, MyObjectBuilder_EntityBase> entities, Wake wake"
     )
     + "\n"
     + method("private static void Skipped(")

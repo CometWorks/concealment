@@ -14,8 +14,8 @@ internal sealed class ModelIndex
 {
 	private long version;
 	private readonly long[] changed;
-	private readonly Dictionary<(OfflineRecipe, decimal), (long At, bool Value)> feasible = new();
-	private readonly Dictionary<OfflineRecipe, int[]> touches = new(ReferenceEqualityComparer.Instance);
+	private readonly Dictionary<(OfflineRecipe, decimal), Check> feasible = new();
+	private readonly Dictionary<(string, decimal), List<Check>> checks = new();
 	// SE-3421: blocks on one conveyor network name the same item in the same inventories, so they share its sum. It is
 	// kept until that item changes, not until anything in one of up to hundreds of cargos does.
 	private readonly Dictionary<OfflineMaterial, StockSum> available = new(ReferenceEqualityComparer.Instance);
@@ -53,17 +53,39 @@ internal sealed class ModelIndex
 		if (newStack) itemStacked[item] = version;
 	}
 
-	// A recipe check reads only the stock and free room of the inventories its legs name.
+	// A recipe check reads only the stock and free room of the inventories its legs name. Refineries on one conveyor
+	// network have equal recipes and share the answer.
 	internal bool CanMake(OfflineProfile p, OfflineRecipe recipe, decimal units)
 	{
-		// SE-3421: most recipes of a large base wait for ingredients. The transaction fails on the same sum.
-		foreach (var input in recipe.Inputs) if (Available(p, input) < input.Amount * units) return false;
-		if (!touches.TryGetValue(recipe, out var used))
-			touches[recipe] = used = recipe.Inputs.Concat(recipe.Outputs).SelectMany(m => m.Inventories).Distinct().ToArray();
-		if (feasible.TryGetValue((recipe, units), out var memo) && Fresh(used, memo.At)) return memo.Value;
-		bool value = OfflineModel.RecipeTransaction(p, recipe, units, false);
-		feasible[(recipe, units)] = (version, value);
-		return value;
+		if (!feasible.TryGetValue((recipe, units), out var check)) feasible[(recipe, units)] = check = Shared(recipe, units);
+		if (check.At == version) return check.Value;
+		if (check.At < 0 || !Fresh(check.Used, check.At))
+		{
+			check.Value = true;
+			// SE-3421: most recipes of a large base wait for ingredients. The transaction fails on the same sum.
+			foreach (var input in recipe.Inputs) if (Available(p, input) < input.Amount * units) { check.Value = false; break; }
+			if (check.Value) check.Value = OfflineModel.RecipeTransaction(p, recipe, units, false);
+		}
+		check.At = version;
+		return check.Value;
+	}
+
+	private Check Shared(OfflineRecipe recipe, decimal units)
+	{
+		string key = string.Join(";", recipe.Inputs.Append(null).Concat(recipe.Outputs).Select(m => m == null ? "" : FormattableString.Invariant($"{m.Item} {m.Amount}")));
+		if (!checks.TryGetValue((key, units), out var known)) checks[(key, units)] = known = [];
+		var check = known.Find(c => c.Recipe.Inputs.Concat(c.Recipe.Outputs).Zip(recipe.Inputs.Concat(recipe.Outputs)).All(m => m.First.Inventories.AsSpan().SequenceEqual(m.Second.Inventories)));
+		if (check == null)
+			known.Add(check = new() { Recipe = recipe, Used = recipe.Inputs.Concat(recipe.Outputs).SelectMany(m => m.Inventories).Distinct().ToArray() });
+		return check;
+	}
+
+	private sealed class Check
+	{
+		internal OfflineRecipe Recipe;
+		internal int[] Used;
+		internal long At = -1;
+		internal bool Value;
 	}
 
 	internal decimal Available(OfflineProfile p, OfflineMaterial material)

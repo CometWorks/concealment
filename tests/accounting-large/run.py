@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The exact production model on a made-up base of the size that kept a real one out of the world (SE-3421).
 
-Usage: python3 tests/accounting-large/run.py NEW_DIRECTORY [bench HOURS SECONDS]
+Usage: python3 tests/accounting-large/run.py NEW_DIRECTORY [bench HOURS SECONDS [full] [sun]]
 No native host. `bench` prints the steps, their cost and the time credited within SECONDS.
+`full` starts with full batteries, `sun` adds solar panels.
 """
 
 from pathlib import Path

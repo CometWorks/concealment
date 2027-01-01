@@ -2,6 +2,7 @@
 // See ServerPlugin/Accounting/LICENSE and NOTICE for the retained permission notice.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using Sandbox;
@@ -29,8 +30,13 @@ namespace Concealment.Accounting;
 
 internal static partial class AccountingEngine
 {
-	private static OfflineProfile Capture(MyCubeGrid[] grids, Census census, bool quick)
+	private sealed class CaptureOverTimeException : Exception;
+
+	/// <summary>SE-3435: a recording runs on the game thread, so it gives up at <paramref name="deadline"/> (Stopwatch time)
+	/// rather than freeze the server. A profile is whole or not there at all.</summary>
+	private static OfflineProfile Capture(MyCubeGrid[] grids, Census census, bool quick, long deadline)
 	{
+		void InTime() { if (Stopwatch.GetTimestamp() > deadline) throw new CaptureOverTimeException(); }
 		var blocks = grids.SelectMany(g => g.GetFatBlocks()).OrderBy(b => b.EntityId).ToArray();
 		var p = new OfflineProfile { Group = census.Group, Members = grids.Select(g => g.EntityId).ToArray(), FrozenFrame = Frame, SimulatedThrough = Frame,
 			ClockFrameSeconds = Host.ClockFrameSeconds, Creative = MySession.Static.CreativeMode, Simplified = MySession.Static.SimplifiedSimulation,
@@ -72,26 +78,27 @@ internal static partial class AccountingEngine
 			var definition = distribution.FirstOrDefault(d => d.IsSource == source && d.Id.SubtypeName == name.String);
 			return (definition?.Priority ?? int.MaxValue, definition?.IsAdaptible ?? false);
 		}
-		var gasCircuits = new Dictionary<long, long>();
+		var conveyors = new ConveyorAccess(blocks, InTime);
 		string Resource(MyDefinitionId id, MyCubeBlock block)
 		{
 			if (id != MyResourceDistributorComponent.ElectricityId) definitions.Add(id.ToString());
 			if (id == MyResourceDistributorComponent.ElectricityId) return id.ToString();
-			if (!gasCircuits.TryGetValue(block.EntityId, out long circuit))
-			{
-				circuit = block.EntityId;
-				if (block is IMyConveyorEndpointBlock endpoint)
-					foreach (var other in blocks.OfType<IMyConveyorEndpointBlock>())
-						if (MyGridConveyorSystem.Reachable(endpoint.ConveyorEndpoint, other.ConveyorEndpoint)) circuit = Math.Min(circuit, other.ConveyorEndpoint.CubeBlock.EntityId);
-				gasCircuits[block.EntityId] = circuit;
-			}
-			return id + ":" + circuit;
+			return id + ":" + conveyors.GasCircuit(block);
 		}
+		var inventoryPaths = new Dictionary<(MyCubeBlock, MyInventory, bool, MyDefinitionId, string), int[]>();
 		OfflineMaterial Material(MyCubeBlock block, MyDefinitionId id, decimal amount, MyInventory own, bool push)
 		{
 			Item(id);
+			// Taking looks the same for all items that go the same ways. Only what accepts an item depends on the item.
+			var key = (block, own, push, push ? id : default, conveyors.Ways(id));
+			if (!inventoryPaths.TryGetValue(key, out var inventories)) inventoryPaths[key] = inventories = Paths(block, id, own, push);
+			return new() { Item = id.ToString(), Amount = amount, Inventories = inventories };
+		}
+		int[] Paths(MyCubeBlock block, MyDefinitionId id, MyInventory own, bool push)
+		{
 			var paths = new List<int>();
-			if (own != null && inventoryIndices.TryGetValue(own, out int local) && (!push || own.CheckConstraint(id))) paths.Add(local);
+			var known = new HashSet<int>();
+			if (own != null && inventoryIndices.TryGetValue(own, out int local) && (!push || own.CheckConstraint(id))) { known.Add(local); paths.Add(local); }
 			bool conveyor = block switch { MyProductionBlock production => production.UseConveyorSystem, MyReactor reactor => reactor.UseConveyorSystem,
 				MyGasGenerator generator => generator.UseConveyorSystem, _ => true };
 			if (conveyor && block is IMyConveyorEndpointBlock endpoint)
@@ -99,23 +106,25 @@ internal static partial class AccountingEngine
 				var mapping = block.CubeGrid.GridSystems.ConveyorSystem.GetConveyorEndpointMapping(endpoint);
 				foreach (var remote in (push ? mapping.pushElements : mapping.pullElements) ?? [])
 				{
+					InTime();
 					var owner = remote?.ConveyorEndpoint.CubeBlock;
-					if (owner == null || !grids.Contains(owner.CubeGrid) || !MyGridConveyorSystem.CanTransfer(endpoint, remote, id, push, calcImmediately: true)) continue;
+					if (owner == null || !grids.Contains(owner.CubeGrid) || !conveyors.CanTransfer(endpoint, remote, id, push)) continue;
 					for (int i = 0; i < owner.InventoryCount; i++)
 					{
 						var inventory = owner.GetInventory(i);
-						if (inventory == null || !inventoryIndices.TryGetValue(inventory, out int index) || paths.Contains(index)) continue;
+						if (inventory == null || !inventoryIndices.TryGetValue(inventory, out int index)) continue;
 						if ((inventory.GetFlags() & (push ? MyInventoryFlags.CanReceive : MyInventoryFlags.CanSend)) == 0 || push && !inventory.CheckConstraint(id)) continue;
-						paths.Add(index);
+						if (known.Add(index)) paths.Add(index);
 					}
 				}
 			}
-			return new() { Item = id.ToString(), Amount = amount, Inventories = paths.ToArray() };
+			return paths.ToArray();
 		}
 		// Observe the native distribution. Forcing a recompute here advances delayed
 		// gas working callbacks without an engine frame and shifts sampled stock cost.
 		foreach (var block in blocks)
 		{
+			InTime();
 			bool enabled = block.IsFunctional && (block is not MyFunctionalBlock functional || functional.Enabled);
 			bool scripted = Scripted(block);
 			string unknown = block switch { MyProgrammableBlock => "programmable block", MyTimerBlock timer when timer.IsCountingDown => "countdown timer",
@@ -316,7 +325,7 @@ internal static partial class AccountingEngine
 				{
 					if (entry.Recipes.SelectMany(r => r.Inputs).Select(m => m.Item).Distinct().Count() > 1 && entry.Recipes.SelectMany(r => r.Inputs).Any(m => m.Inventories.Length > 1)) p.Confidence = "Approximate";
 					var order = p.Inventories.Where(i => i.Block == block.EntityId).SelectMany(i => i.Stacks).Select(s => s.Item)
-						.Concat(entry.Recipes.SelectMany(r => r.Inputs).SelectMany(m => m.Inventories).Distinct().SelectMany(i => p.Inventories[i].Stacks).Select(s => s.Item)).Distinct().ToList();
+						.Concat(entry.Recipes.SelectMany(r => r.Inputs).Select(m => m.Inventories).Distinct().SelectMany(i => i).Distinct().SelectMany(i => p.Inventories[i].Stacks).Select(s => s.Item)).Distinct().ToList();
 					entry.Recipes = entry.Recipes.OrderBy(r => r.Inputs.Count == 0 ? int.MaxValue : order.IndexOf(r.Inputs[0].Item) is int index && index >= 0 ? index : int.MaxValue).ToList();
 				}
 				p.Production.Add(entry);

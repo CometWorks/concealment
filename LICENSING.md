@@ -9,7 +9,7 @@ upstream or keeping it in a separate AGPL fork.
 
 ## Integration interfaces
 
-This release designates no third-party interfaces under the plugin exception.
+- [Concealed-grid callback](README.md#concealed-grid-callback) for checking whether a grid is concealed.
 
 ## Running and sharing
 

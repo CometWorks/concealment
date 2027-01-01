@@ -27,14 +27,14 @@ def test_concealed_grid_stays_in_the_world(game):
     before = game.grid(grids.PLAIN_SHIP)
     game.conceal()
     concealed = game.grid(grids.PLAIN_SHIP)
-    assert concealed["concealed"] and concealed["flagged"]
+    assert concealed["concealed"] and concealed["flagged"] and concealed["reported"]
     assert concealed["blocks"] == before["blocks"]
     assert concealed["pos"] == before["pos"]
     assert concealed["physics"]
 
     game.a.command("!conceal reveal all")
     revealed = game.grid(grids.PLAIN_SHIP)
-    assert not revealed["concealed"] and not revealed["flagged"]
+    assert not revealed["concealed"] and not revealed["flagged"] and not revealed["reported"]
     assert revealed["blocks"] == before["blocks"]
 
 

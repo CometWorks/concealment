@@ -269,7 +269,12 @@ internal static partial class OfflineModel
 					if (changesByItem.TryGetValue(material.Item, out var byInventory))
 						foreach (int i in material.Inventories) if (byInventory.TryGetValue(i, out decimal value)) rate += value;
 					decimal missing = material.Amount * units - Available(profile, material);
-					if (missing > 0 && rate > 0) filled = Math.Max(filled, (double)(missing / rate) + Epsilon);
+					if (missing > 0 && rate > 0)
+					{
+						double wait = (double)(missing / rate);
+						// A bit more only where rounding would leave it short: whole frames stay whole.
+						filled = Math.Max(filled, (decimal)wait * rate < missing ? wait + Epsilon : wait);
+					}
 					else if (missing > 0) { starved = true; break; }
 				}
 				// SE-3421: without an ingredient that nothing brings, the recipe stays infeasible for the whole step, whatever

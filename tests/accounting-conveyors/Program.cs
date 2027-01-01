@@ -42,19 +42,20 @@ for (int seed = 0; seed < 3000; seed++)
     foreach (var block in blocks)
     {
         long expected = blocks.Where(other => Reachable(block, other)).Min(other => other.Id);
-        Check(lowest[block] == expected, $"seed {seed}: {lowest[block]} instead of {expected}");
+        Check(lowest[graph.Number(block)] == expected, $"seed {seed}: {lowest[graph.Number(block)]} instead of {expected}");
         if (blocks.Any(other => Reachable(block, other) && !Reachable(other, block))) oneWay++;
         bool large = random.Next(2) == 0;
         var receivers = graph.Receivers(block, large, n => !n.Closed);
         var senders = graph.Senders(block, large, n => !n.Closed);
         foreach (var other in blocks)
         {
-            Check(receivers.Contains(other) == Reachable(block, other, large, n => !n.Closed), $"seed {seed}: push {block.Id} to {other.Id}");
-            Check(senders.Contains(other) == Reachable(other, block, large, n => !n.Closed), $"seed {seed}: pull {other.Id} to {block.Id}");
-            if (receivers.Contains(other) != Reachable(block, other)) blocked++;
+            bool receives = receivers[graph.Number(other)];
+            Check(receives == Reachable(block, other, large, n => !n.Closed), $"seed {seed}: push {block.Id} to {other.Id}");
+            Check(senders[graph.Number(other)] == Reachable(other, block, large, n => !n.Closed), $"seed {seed}: pull {other.Id} to {block.Id}");
+            if (receives != Reachable(block, other)) blocked++;
         }
     }
-    if (blocks.Select(b => lowest[b]).Distinct().Count() > 1) several++;
+    if (blocks.Select(b => lowest[graph.Number(b)]).Distinct().Count() > 1) several++;
 }
 Check(oneWay > 1000 && several > 1000 && blocked > 1000, $"the networks have one-way lines, several circuits and blocked ways: {oneWay}, {several}, {blocked}");
 
@@ -64,9 +65,15 @@ for (int i = 1; i < all.Length; i++) { all[i].Lines.Add((all[i / 2], true)); all
 int asked = 0, steps = 0;
 var clock = Stopwatch.StartNew();
 var big = new ConveyorGraph<Node>(all, n => { asked++; return n.Lines; }, () => steps++);
-Check(big.Lowest(all.Select(n => (n, n.Id))).Values.All(id => id == 1), "the large base is one circuit");
+Check(big.Lowest(all.Select(n => (n, n.Id))).All(id => id == 1), "the large base is one circuit");
 Console.WriteLine($"{all.Length} blocks in {clock.Elapsed.TotalMilliseconds:F0} ms");
 Check(asked == all.Length && steps == 2 * all.Length, $"each block is asked once: {asked}, {steps}");
+
+// A recording keeps the result of each search.
+long memory = GC.GetAllocatedBytesForCurrentThread();
+var kept = Enumerable.Range(0, 100).Select(i => big.Senders(all[i], false, _ => true)).ToArray();
+Console.WriteLine($"100 searches in {clock.Elapsed.TotalMilliseconds:F0} ms, {(GC.GetAllocatedBytesForCurrentThread() - memory) / 100} bytes each while searching");
+Check(kept.Sum(k => (k.Length + 7) / 8) < 1000000, "100 results take less than 1 MB");
 
 int left = 1000;
 try

@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using Sandbox.Common.ObjectBuilders;
@@ -14,10 +15,10 @@ namespace Concealment.Accounting;
 internal sealed class ConveyorAccess(MyCubeBlock[] blocks, Action inTime)
 {
 	private ConveyorGraph<IMyConveyorEndpoint> graph;
-	private Dictionary<IMyConveyorEndpoint, long> circuits;
+	private long[] circuits;
 	private MyConveyorSorter[] sorters;
 	private readonly Dictionary<MyDefinitionId, string> ways = new();
-	private readonly Dictionary<(IMyConveyorEndpoint Block, bool Push, long Owner, string Ways), HashSet<IMyConveyorEndpoint>> reached = new();
+	private readonly Dictionary<(IMyConveyorEndpoint Block, bool Push, long Owner, string Ways), BitArray> reached = new();
 
 	private ConveyorGraph<IMyConveyorEndpoint> Graph => graph ??= new(Endpoints, Lines, inTime);
 	private IEnumerable<IMyConveyorEndpoint> Endpoints => blocks.OfType<IMyConveyorEndpointBlock>().Select(b => b.ConveyorEndpoint).Where(e => e != null);
@@ -27,7 +28,7 @@ internal sealed class ConveyorAccess(MyCubeBlock[] blocks, Action inTime)
 	{
 		if (block is not IMyConveyorEndpointBlock { ConveyorEndpoint: { } endpoint }) return block.EntityId;
 		circuits ??= Graph.Lowest(Endpoints.Select(e => (e, e.CubeBlock.EntityId)));
-		return circuits[endpoint];
+		return circuits[Graph.Number(endpoint)];
 	}
 
 	/// <summary>The same for items that fit the same lines and pass the same sorters: they get to the same blocks.</summary>
@@ -51,7 +52,7 @@ internal sealed class ConveyorAccess(MyCubeBlock[] blocks, Action inTime)
 			reached[key] = found = push ? Graph.Receivers(block.ConveyorEndpoint, large, MyGridConveyorSystem.IsAccessAllowed)
 				: Graph.Senders(block.ConveyorEndpoint, large, MyGridConveyorSystem.IsAccessAllowed);
 		}
-		return found.Contains(remote.ConveyorEndpoint);
+		return found[Graph.Number(remote.ConveyorEndpoint)];
 	}
 
 	/// <summary>As MyConveyorLine.GetOtherVertex, but without its global switch for the direction, which conveyor updates on
